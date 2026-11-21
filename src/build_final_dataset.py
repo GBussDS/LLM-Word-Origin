@@ -424,12 +424,15 @@ def run_full_pipeline(
     beta: float = BETA,
     top_k: int = PHONETIC_TOP_K,
     semantic_method: str = "contrastive_def",
+    use_reranker: bool = False,
+    reranker_path: Optional[Path] = None,
     pt_csv_path: Optional[Path] = None,
     strict_unknown: bool = True,
 ):
     """
     Executa o pipeline completo de ponta a ponta.
     """
+    from config import PHONETIC_COARSE_PER_LANG, PHONETIC_TOP_K_PER_LANG, RERANKER_MODEL_PATH
     from src.data_collection import (
         download_kaikki_pt,
         extract_unknown_origin_words,
@@ -443,9 +446,10 @@ def run_full_pipeline(
         save_foreign_words_csv,
     )
     from src.phonetic_comparison import (
+        compute_phonetic_candidates_stratified,
         compute_phonetic_top_k,
-        save_phonetic_results,
         load_phonetic_results,
+        save_phonetic_results,
     )
     from src.semantic_comparison import (
         ModelManager,
@@ -515,17 +519,25 @@ def run_full_pipeline(
         logger.info(f"Usando resultados fonéticos existentes: {PHONETIC_RESULTS_CSV}")
         phonetic_results = load_phonetic_results()
     else:
-        phonetic_results = compute_phonetic_top_k(pt_words_df, foreign_df, top_k=top_k)
+        if use_reranker or semantic_method == "contrastive_def":
+            phonetic_results = compute_phonetic_candidates_stratified(
+                pt_words_df,
+                foreign_df,
+                top_k_per_lang=PHONETIC_TOP_K_PER_LANG,
+                coarse_per_lang=PHONETIC_COARSE_PER_LANG,
+            )
+        else:
+            phonetic_results = compute_phonetic_top_k(pt_words_df, foreign_df, top_k=top_k)
         save_phonetic_results(phonetic_results)
 
     print(f"  → {len(phonetic_results)} palavras com candidatas fonéticas")
 
-    # ── Fase 3: Comparação Semântica ──
+    # ── Fase 3: Comparação Semântica (+ Reranker Neural opcional) ──
     print("\n" + "=" * 60)
     print("FASE 3: Comparação semântica (Embeddings)")
     print("=" * 60)
 
-    if skip_semantic and SEMANTIC_RESULTS_CSV.exists():
+    if skip_semantic and SEMANTIC_RESULTS_CSV.exists() and not use_reranker:
         logger.info(f"Usando resultados semânticos existentes: {SEMANTIC_RESULTS_CSV}")
         semantic_df = pd.read_csv(SEMANTIC_RESULTS_CSV, encoding="utf-8")
         semantic_results = []
@@ -541,12 +553,18 @@ def run_full_pipeline(
             semantic_results.append(item)
     else:
         mm = ModelManager()
-        if "method" in rerank_candidates_semantic.__code__.co_varnames:
-            semantic_results = rerank_candidates_semantic(
-                phonetic_results, model_manager=mm, method=semantic_method
-            )
-        else:
-            semantic_results = rerank_candidates_semantic(phonetic_results, model_manager=mm)
+        semantic_results = rerank_candidates_semantic(
+            phonetic_results,
+            model_manager=mm,
+            method=semantic_method,
+            return_embeddings=use_reranker,
+        )
+        if use_reranker:
+            from src.train_reranker import apply_reranker, load_reranker_bundle
+            ckpt_path = reranker_path or RERANKER_MODEL_PATH
+            logger.info(f"Aplicando Reranker Neural treinado: {ckpt_path}")
+            bundle = load_reranker_bundle(ckpt_path)
+            semantic_results = apply_reranker(semantic_results, bundle)
         save_semantic_results(semantic_results)
 
     print(f"  → {len(semantic_results)} palavras com candidatas semânticas")
@@ -602,6 +620,8 @@ def main():
     parser.add_argument("--beta", type=float, default=BETA, help="Peso semântico do score combinado")
     parser.add_argument("--top-k", type=int, default=PHONETIC_TOP_K, help="Número de candidatas fonéticas")
     parser.add_argument("--semantic-method", choices=["contrastive_def", "centered_word", "legacy_word"], default="contrastive_def")
+    parser.add_argument("--use-reranker", action="store_true", help="Aplicar Reranker Neural PyTorch calibrado")
+    parser.add_argument("--reranker-path", type=str, default=None, help="Caminho para checkpoint do reranker")
     parser.add_argument("--pt-csv", type=str, default=None, help="Caminho customizado do CSV de palavras PT")
     args = parser.parse_args()
 
@@ -618,6 +638,8 @@ def main():
         beta=args.beta,
         top_k=args.top_k,
         semantic_method=args.semantic_method,
+        use_reranker=args.use_reranker,
+        reranker_path=Path(args.reranker_path) if args.reranker_path else None,
         pt_csv_path=Path(args.pt_csv) if args.pt_csv else None,
     )
 
