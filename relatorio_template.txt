@@ -1,0 +1,117 @@
+\documentclass{article}
+
+% ============================================================
+% TEMPLATE DA PROPOSTA DE PROJETO (ETAPA 1)
+% Adaptado do template oficial do NeurIPS 2026 para uso na disciplina.
+%
+% INSTRUÇÕES PARA OS ALUNOS:
+% - Baixe também o arquivo neurips_2026.sty do template original em:
+%   https://www.overleaf.com/latex/templates/formatting-instructions-for-neurips-2026/bjdwqfdkyftc
+%   (coloque-o na mesma pasta deste .tex, ou use "Open as Template" no
+%   Overleaf e substitua o conteúdo do neurips_2026.tex por este arquivo).
+% - LIMITE DE PÁGINAS DESTA ETAPA: tentem manter entre 2 a 3 páginas, sem contar as referências, figuras e tabelas.
+% - Não é necessário anonimizar o documento nem incluir checklist.
+% - Preencham cada seção com o conteúdo indicado nos comentários e depois
+%   apaguem os comentários.
+% ============================================================
+
+\usepackage[preprint]{neurips_2026}
+% A opção "preprint" evita a numeração de linhas e a lógica de submissão
+% double-blind do template original, que não fazem sentido aqui.
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+
+\title{Título do Projeto: [substituam pelo título do projeto]}
+
+\author{%
+  Nome do(a) Aluno(a) 1 \\
+  Código do Aluno(a) 1 \\
+  \texttt{aluno1@email.com} \\
+  \And
+  Nome do(a) Aluno(a) 2 \\
+  Código do Aluno(a) 2 \\
+  \texttt{aluno1@email.com} \\
+}
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+  Resumo de 4 a 6 linhas descrevendo o problema, a pergunta de pesquisa e a
+  abordagem que pretendem seguir. Não incluam resultados aqui — nesta etapa
+  o projeto ainda não foi executado.\\
+  O documento pode ser escrito em português ou em inglês — escolham um e mantenham a consistência até o fim. Termos técnicos consagrados na literatura (self-attention, embedding, fine-tuning, dataset, etc.) podem permanecer em inglês mesmo em textos escritos em português; não inventem traduções pouco usuais para eles (evitem, por exemplo, "autoatenção" ou "ajuste fino" quando o termo em inglês é o que todo mundo usa e entende).
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+% O que escrever aqui:
+% - Contextualize o problema e por que ele é relevante.
+% - Apresentem a motivação (por que este problema importa, na prática ou
+%   na literatura).
+% - Formulem explicitamente a pergunta de pesquisa (uma ou duas frases,
+%   de preferência destacadas).
+% - Definam o(s) objetivo(s) do projeto de forma clara e verificável.
+% - Indiquem a qual dos temas da disciplina o projeto se conecta
+%   (Unlabeled Data / Self Attention--LLMs--VFM / Domain Adaptation /
+%   Physics Aware / Diffusion Models / Explainable AI).
+
+\section{Related Work}
+\label{sec:related}
+% O que escrever aqui:
+% - Resumam de 4 a 8 trabalhos relevantes (papers, não posts de blog).
+% - Não apenas listem: expliquem o que cada trabalho faz e como ele se
+%   relaciona (ou se diferencia) do que vocês propõem.
+% - Terminem indicando a lacuna que o projeto de vocês pretende explorar.
+
+\section{Data}
+\label{sec:data}
+% O que escrever aqui:
+% - Qual(is) dataset(s) serão usados (nome, origem, licença se relevante).
+% - Tamanho aproximado, formato, principais variáveis/atributos.
+% - Pré-processamento planejado (limpeza, normalização, split
+%   treino/validação/teste, tratamento de dados faltantes, etc.).
+% - Se os dados ainda não foram obtidos, expliquem o plano de aquisição.
+
+\section{Methodology}
+\label{sec:method}
+% O que escrever aqui:
+% - Descrevam o(s) modelo(s)/método(s) que pretendem usar ou propor.
+% - Se houver um baseline (modelo já existente na literatura, ou uma
+%   abordagem simples de referência), descrevam-no aqui e justifiquem
+%   a escolha.
+% - Podem incluir uma figura com o pipeline/arquitetura proposta
+%   (ver exemplo de figura comentado abaixo).
+
+% \begin{figure}[h]
+%   \centering
+%   \includegraphics[width=0.8\linewidth]{pipeline.pdf}
+%   \caption{Pipeline proposto para o projeto.}
+%   \label{fig:pipeline}
+% \end{figure}
+
+\section{Proposed Experiments}
+\label{sec:exp}
+% O que escrever aqui (tudo em tom de PLANO, não de resultado):
+% - Desenho experimental: quais experimentos pretendem rodar e por quê.
+% - Métricas de avaliação que pretendem usar e por que são adequadas
+%   ao problema.
+% - Contra o que pretendem comparar (baseline, ablations, etc.).
+% - Cronograma resumido de como o projeto será desenvolvido até a
+%   próxima apresentação (opcional, mas recomendado).
+
+
+\bibliographystyle{plain}
+\bibliography{references}
+% Criem um arquivo references.bib com as referências citadas no texto
+% (use \citet{} ou \citep{} do natbib ao longo do documento).
+
+\end{document}

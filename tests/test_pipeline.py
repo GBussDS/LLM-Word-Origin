@@ -1,0 +1,440 @@
+"""
+Testes unitários para o pipeline de descoberta etimológica.
+"""
+
+import json
+import tempfile
+from pathlib import Path
+
+import pytest
+import pandas as pd
+
+import sys
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Test: data_collection
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestDataCollection:
+    """Testes para o módulo de coleta de dados PT."""
+
+    def _create_mock_jsonl(self, tmp_path: Path, entries: list[dict]) -> Path:
+        """Cria um arquivo JSONL mock."""
+        jsonl_file = tmp_path / "mock_pt.jsonl"
+        with open(jsonl_file, "w", encoding="utf-8") as f:
+            for entry in entries:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return jsonl_file
+
+    def test_extract_unknown_origin_basic(self, tmp_path):
+        """Testa extração de palavras com etimologia desconhecida."""
+        from src.data_collection import extract_unknown_origin_words
+
+        entries = [
+            {
+                "word": "calunga",
+                "etymology_text": "De origem desconhecida.",
+                "sounds": [{"ipa": "ka.ˈlũ.ɡɐ"}],
+                "senses": [{"glosses": ["boneco pequeno"]}],
+            },
+            {
+                "word": "casa",
+                "etymology_text": "Do latim casa.",
+                "sounds": [{"ipa": "ˈka.zɐ"}],
+                "senses": [{"glosses": ["habitação"]}],
+            },
+            {
+                "word": "biruta",
+                "etymology_text": "Etimologia obscura.",
+                "sounds": [],
+                "senses": [{"glosses": ["louco"]}],
+            },
+        ]
+
+        jsonl_file = self._create_mock_jsonl(tmp_path, entries)
+        results = extract_unknown_origin_words(jsonl_file, use_epitran_fallback=False)
+
+        assert len(results) == 2
+        words = {r["palavra"] for r in results}
+        assert "calunga" in words
+        assert "biruta" in words
+        assert "casa" not in words
+
+    def test_ipa_extraction(self, tmp_path):
+        """Testa que IPA é corretamente extraído."""
+        from src.data_collection import extract_unknown_origin_words
+
+        entries = [
+            {
+                "word": "xará",
+                "etymology_text": "De origem incerta.",
+                "sounds": [{"ipa": "ʃa.ˈɾa"}],
+                "senses": [{"glosses": ["pessoa com mesmo nome"]}],
+            },
+        ]
+
+        jsonl_file = self._create_mock_jsonl(tmp_path, entries)
+        results = extract_unknown_origin_words(jsonl_file, use_epitran_fallback=False)
+
+        assert len(results) == 1
+        assert results[0]["fonetica_ipa"] == "ʃa.ˈɾa"
+
+    def test_deduplication(self, tmp_path):
+        """Testa que palavras duplicadas são removidas."""
+        from src.data_collection import extract_unknown_origin_words
+
+        entries = [
+            {
+                "word": "muxoxo",
+                "etymology_text": "Origem desconhecida.",
+                "sounds": [],
+                "senses": [{"glosses": ["som de desaprovação"]}],
+            },
+            {
+                "word": "muxoxo",
+                "etymology_text": "Etimologia desconhecida.",
+                "sounds": [],
+                "senses": [{"glosses": ["gesto"]}],
+            },
+        ]
+
+        jsonl_file = self._create_mock_jsonl(tmp_path, entries)
+        results = extract_unknown_origin_words(jsonl_file, use_epitran_fallback=False)
+
+        assert len(results) == 1
+
+    def test_save_csv(self, tmp_path):
+        """Testa salvamento em CSV."""
+        from src.data_collection import save_pt_words_csv
+
+        words = [
+            {"palavra": "cafuné", "fonetica_ipa": "ka.fu.ˈnɛ", "definicao": "carinho na cabeça", "etimologia_raw": "desconhecida"},
+        ]
+
+        csv_path = tmp_path / "output.csv"
+        save_pt_words_csv(words, csv_path)
+
+        df = pd.read_csv(csv_path)
+        assert len(df) == 1
+        assert df.iloc[0]["palavra"] == "cafuné"
+
+    def test_save_csv_preserves_origem_imediata(self, tmp_path):
+        """Testa que origem_imediata é salva no CSV se estiver presente."""
+        from src.data_collection import save_pt_words_csv
+
+        words = [
+            {"palavra": "chocolate", "fonetica_ipa": "ʃo.koˈla.t͡ʃi", "definicao": "doce", "etimologia_raw": "espanhol", "origem_imediata": "Espanhol"},
+            {"palavra": "Acre", "fonetica_ipa": "ˈa.kɾi", "definicao": "estado", "etimologia_raw": "desconhecida", "origem_imediata": ""},
+        ]
+
+        csv_path = tmp_path / "output_origem.csv"
+        save_pt_words_csv(words, csv_path)
+
+        df = pd.read_csv(csv_path, keep_default_na=False)
+        assert "origem_imediata" in df.columns
+        assert df.iloc[0]["origem_imediata"] == "Espanhol"
+        assert df.iloc[1]["origem_imediata"] == ""
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Test: phonetic_comparison
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestPhoneticComparison:
+    """Testes para o módulo de comparação fonética."""
+
+    def test_phonetic_similarity_identical(self):
+        """Fonemas idênticos devem ter distância 0."""
+        from src.phonetic_comparison import PhoneticComparator
+        comp = PhoneticComparator()
+        assert comp.feature_edit_distance("ka", "ka") == 0.0
+
+    def test_phonetic_similarity_different(self):
+        """Fonemas diferentes devem ter distância > 0."""
+        from src.phonetic_comparison import PhoneticComparator
+        comp = PhoneticComparator()
+        dist = comp.feature_edit_distance("ka", "ɡi")
+        assert dist > 0
+
+    def test_similar_phonemes_closer(self):
+        """Fonemas articulatoriamente próximos devem ter menor distância."""
+        from src.phonetic_comparison import PhoneticComparator
+        comp = PhoneticComparator()
+
+        # /p/ e /b/ diferem apenas em vozeamento → menor distância
+        # /p/ e /ʃ/ diferem em ponto e modo → maior distância
+        dist_pb = comp.feature_edit_distance("pa", "ba")
+        dist_psh = comp.feature_edit_distance("pa", "ʃa")
+        assert dist_pb < dist_psh
+
+    def test_empty_ipa_returns_inf(self):
+        """IPA vazio deve retornar infinito."""
+        from src.phonetic_comparison import PhoneticComparator
+        comp = PhoneticComparator()
+        assert comp.feature_edit_distance("", "ka") == float("inf")
+        assert comp.feature_edit_distance("ka", "") == float("inf")
+
+    def test_normalized_distance_range(self):
+        """Distância normalizada deve estar entre 0 e 1."""
+        from src.phonetic_comparison import PhoneticComparator
+        comp = PhoneticComparator()
+        norm = comp.normalized_distance("samba", "semba")
+        assert 0 <= norm <= 1
+
+    def test_top_k_results(self):
+        """Testa que compute_phonetic_top_k retorna K resultados."""
+        from src.phonetic_comparison import compute_phonetic_top_k
+
+        pt_df = pd.DataFrame({
+            "palavra": ["samba"],
+            "fonetica_ipa": ["ˈsɐ̃.bɐ"],
+        })
+        foreign_df = pd.DataFrame({
+            "palavra": ["semba", "danse", "tanz", "baile", "musica"],
+            "fonetica_ipa": ["ˈsẽ.ba", "dɑ̃s", "tants", "ˈbaj.le", "ˈmu.zi.ka"],
+            "lingua_origem": ["Kimbundu", "French", "German", "Spanish", "Italian"],
+        })
+
+        results = compute_phonetic_top_k(pt_df, foreign_df, top_k=3)
+        assert len(results) == 1
+        assert len(results[0]["top_k_candidatas"]) == 3
+
+        # "semba" deve estar no top (foneticamente mais próximo de "samba")
+        top_words = [c["palavra_estrangeira"] for c in results[0]["top_k_candidatas"]]
+        assert "semba" in top_words
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Test: semantic_comparison
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestSemanticComparison:
+    """Testes para o módulo de comparação semântica."""
+
+    def test_cosine_similarity_identical(self):
+        """Vetores idênticos devem ter similaridade 1."""
+        import torch
+        from src.semantic_comparison import cosine_similarity
+        v = torch.randn(768)
+        assert abs(cosine_similarity(v, v) - 1.0) < 1e-5
+
+    def test_cosine_similarity_orthogonal(self):
+        """Vetores ortogonais devem ter similaridade ~0."""
+        import torch
+        from src.semantic_comparison import cosine_similarity
+        v1 = torch.zeros(768)
+        v1[0] = 1.0
+        v2 = torch.zeros(768)
+        v2[1] = 1.0
+        assert abs(cosine_similarity(v1, v2)) < 1e-5
+
+    def test_cosine_similarity_opposite(self):
+        """Vetores opostos devem ter similaridade -1."""
+        import torch
+        from src.semantic_comparison import cosine_similarity
+        v = torch.randn(768)
+        assert abs(cosine_similarity(v, -v) + 1.0) < 1e-5
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Test: build_final_dataset
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestBuildFinalDataset:
+    """Testes para o módulo de montagem do dataset final."""
+
+    def test_combined_score_range(self):
+        """Score combinado deve estar entre 0 e 1."""
+        from src.build_final_dataset import compute_combined_score
+        score = compute_combined_score(10.0, 0.5)
+        assert 0 <= score <= 1
+
+    def test_combined_score_inf_distance(self):
+        """Distância infinita deve resultar em componente fonético = 0."""
+        from src.build_final_dataset import compute_combined_score
+        score = compute_combined_score(float("inf"), 0.8, alpha=0.5, beta=0.5)
+        # Componente fonético = 0, componente semântico = (0.8+1)/2 * 0.5 = 0.45
+        assert abs(score - 0.45) < 0.01
+
+    def test_build_dataset_columns(self):
+        """Testa que o dataset final tem todas as colunas esperadas."""
+        from src.build_final_dataset import build_final_dataset
+
+        semantic_results = [
+            {
+                "palavra_pt": "samba",
+                "fonetica_pt": "ˈsɐ̃.bɐ",
+                "candidatas_semanticas": [
+                    {
+                        "palavra_estrangeira": "semba",
+                        "fonetica_estrangeira": "ˈsẽ.ba",
+                        "lingua_origem": "Kimbundu",
+                        "distancia_fonetica": 3.5,
+                        "similaridade_semantica": 0.72,
+                    }
+                ],
+            }
+        ]
+
+        pt_df = pd.DataFrame({
+            "palavra": ["samba"],
+            "definicao": ["dança e gênero musical"],
+        })
+
+        df = build_final_dataset(semantic_results, pt_df, use_combined_score=False)
+
+        required_cols = [
+            "palavra_pt", "fonetica_pt", "definicao_pt",
+            "palavra_estrangeira", "fonetica_estrangeira", "lingua_origem",
+            "distancia_fonetica", "similaridade_semantica", "top10_candidatas",
+        ]
+        for col in required_cols:
+            assert col in df.columns, f"Coluna ausente: {col}"
+
+    def test_evaluation_metrics(self):
+        """Testa que as métricas de validação são calculadas corretamente."""
+        from src.build_final_dataset import evaluate_on_validation_set
+
+        df = pd.DataFrame({
+            "palavra_pt": ["samba", "moleque"],
+            "lingua_origem": ["Kimbundu", "French"],  # moleque errado de propósito
+            "top10_candidatas": [
+                json.dumps([
+                    {"lingua_origem": "Kimbundu"},
+                    {"lingua_origem": "Umbundu"},
+                ]),
+                json.dumps([
+                    {"lingua_origem": "French"},
+                    {"lingua_origem": "Kimbundu"},
+                ]),
+            ],
+        })
+
+        validation = {
+            "samba": {"origin": "Kimbundu", "foreign_word": "semba"},
+            "moleque": {"origin": "Kimbundu", "foreign_word": "mu'leke"},
+        }
+
+        metrics = evaluate_on_validation_set(df, validation)
+        assert metrics["total_validation_words"] == 2
+        # samba@1 ✅, moleque@1 ❌ → accuracy@1 = 0.5
+        assert metrics["accuracy_at_1"] == 0.5
+
+    def test_load_pt_words_modes(self, tmp_path):
+        """Testa que load_pt_words filtra corretamente por modo: test, real, all."""
+        from src.build_final_dataset import load_pt_words
+
+        csv_file = tmp_path / "mock_pt_words.csv"
+        df_mock = pd.DataFrame({
+            "palavra": ["chocolate", "coral", "Acre", "muru"],
+            "fonetica_ipa": ["a", "b", "c", "d"],
+            "definicao": ["def1", "def2", "def3", "def4"],
+            "etimologia_raw": ["raw1", "raw2", "raw3", "raw4"],
+            "origem_imediata": ["Espanhol", "Latim", "", "   "],
+        })
+        df_mock.to_csv(csv_file, index=False, encoding="utf-8")
+
+        # Modo test: apenas com origem_imediata preenchida
+        df_test = load_pt_words(csv_file, mode="test")
+        assert len(df_test) == 2
+        assert set(df_test["palavra"]) == {"chocolate", "coral"}
+
+        # Modo real: apenas sem origem_imediata (origem desconhecida de verdade)
+        df_real = load_pt_words(csv_file, mode="real")
+        assert len(df_real) == 2
+        assert set(df_real["palavra"]) == {"Acre", "muru"}
+
+        # Modo all: todas as palavras
+        df_all = load_pt_words(csv_file, mode="all")
+        assert len(df_all) == 4
+
+    def test_evaluate_on_validation_set_with_origem_imediata(self):
+        """Testa avaliação direta usando a coluna origem_imediata (com mapeamento de línguas)."""
+        from src.build_final_dataset import evaluate_on_validation_set
+
+        df = pd.DataFrame({
+            "palavra_pt": ["chocolate", "coral", "Acre"],
+            "lingua_origem": ["Spanish", "French", "German"],
+            "origem_imediata": ["Espanhol", "Latim", ""],  # Acre não tem origem, é ignorado na validação
+            "top10_candidatas": [
+                json.dumps([{"lingua_origem": "Spanish"}, {"lingua_origem": "Latin"}]),
+                json.dumps([{"lingua_origem": "French"}, {"lingua_origem": "Latin"}]),  # Latim está no top 2 (top 5)
+                json.dumps([]),
+            ],
+        })
+
+        metrics = evaluate_on_validation_set(df)
+        assert metrics["total_validation_words"] == 2  # Apenas chocolate e coral
+        assert metrics["accuracy_at_1"] == 0.5  # chocolate acertou top1 (Espanhol == Spanish)
+        assert metrics["accuracy_at_5"] == 1.0  # coral tem Latin no top 2
+        assert metrics["fonte_validacao"] == "origem_imediata"
+
+    def test_build_dataset_preserves_origem_imediata(self):
+        """Testa que build_final_dataset preserva a coluna origem_imediata."""
+        from src.build_final_dataset import build_final_dataset
+
+        semantic_results = [
+            {
+                "palavra_pt": "chocolate",
+                "fonetica_pt": "ʃo.koˈla.t͡ʃi",
+                "candidatas_semanticas": [
+                    {"palavra_estrangeira": "chocolate", "lingua_origem": "Spanish", "distancia_fonetica": 0.0, "similaridade_semantica": 0.9}
+                ],
+            }
+        ]
+        pt_df = pd.DataFrame({
+            "palavra": ["chocolate"],
+            "definicao": ["doce"],
+            "origem_imediata": ["Espanhol"],
+        })
+
+        df = build_final_dataset(semantic_results, pt_df)
+        assert "origem_imediata" in df.columns
+        assert df.iloc[0]["origem_imediata"] == "Espanhol"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Test: config
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestConfig:
+    """Testes para as configurações."""
+
+    def test_normalize_language_name(self):
+        """Testa normalização de nomes de línguas (português/inglês, maiúsculas/minúsculas)."""
+        from config import normalize_language_name
+
+        assert normalize_language_name("Espanhol") == "Spanish"
+        assert normalize_language_name("spanish") == "Spanish"
+        assert normalize_language_name("Latim") == "Latin"
+        assert normalize_language_name("latim vulgar") == "Latin"
+        assert normalize_language_name("Árabe") == "Arabic"
+        assert normalize_language_name("Francês") == "French"
+        assert normalize_language_name("holandês") == "Dutch"
+        assert normalize_language_name("Kimbundu") == "Kimbundu"
+
+    def test_all_languages_have_family(self):
+        """Todas as línguas-alvo devem ter um mapeamento de família."""
+        from config import TARGET_LANGUAGES, LANGUAGE_FAMILIES
+        for lang in TARGET_LANGUAGES:
+            assert lang in LANGUAGE_FAMILIES, f"Língua sem família: {lang}"
+
+    def test_all_families_have_model(self):
+        """Todas as famílias devem ter um modelo de embeddings."""
+        from config import LANGUAGE_FAMILIES, EMBEDDING_MODELS
+        families = set(LANGUAGE_FAMILIES.values())
+        for family in families:
+            assert family in EMBEDDING_MODELS, f"Família sem modelo: {family}"
+
+    def test_paths_exist(self):
+        """Paths do projeto devem ser Path objects."""
+        from config import PROJECT_ROOT, DATA_DIR, RAW_DIR
+        assert isinstance(PROJECT_ROOT, Path)
+        assert isinstance(DATA_DIR, Path)
+        assert isinstance(RAW_DIR, Path)
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
