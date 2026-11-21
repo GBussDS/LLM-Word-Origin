@@ -21,11 +21,16 @@ MODELS_DIR = PROJECT_ROOT / "models"
 
 # Arquivos de dados intermediários
 PT_WORDS_CSV = PROCESSED_DIR / "pt_unknown_origin.csv"
+PT_UNKNOWN_CLEAN_CSV = PROCESSED_DIR / "pt_unknown_clean.csv"
 FOREIGN_WORDS_CSV = PROCESSED_DIR / "foreign_words.csv"
 PHONETIC_RESULTS_CSV = PROCESSED_DIR / "phonetic_top10.csv"
 SEMANTIC_RESULTS_CSV = PROCESSED_DIR / "semantic_results.csv"
+BENCHMARK_CSV = PROCESSED_DIR / "benchmark_known_origin.csv"
+BENCHMARK_NEG_CSV = PROCESSED_DIR / "benchmark_negative_controls.csv"
 FINAL_DATASET_CSV = FINAL_DIR / "etymology_final_dataset.csv"
 FINAL_DATASET_XLSX = FINAL_DIR / "etymology_final_dataset.xlsx"
+EXPERIMENTS_DIR = FINAL_DIR / "experiments"
+RERANKER_MODEL_PATH = MODELS_DIR / "etymology_reranker.pt"
 
 # Embeddings cache
 EMBEDDINGS_CACHE_DIR = PROCESSED_DIR / "embeddings_cache"
@@ -76,14 +81,13 @@ TARGET_LANGUAGES = {
     "Italian",
     "German",
     "English",
-    # Africanas
+    # Africanas (dumps disponíveis no Kaikki.org)
     "Yoruba",
-    # "Kimbundu",
-    # "Umbundu",
-    # "Kikongo",
-    # "Chokwe",
-    # "Fon",
     "Ewe",
+    # Indígenas (dump disponível no Kaikki.org)
+    "Old Tupi",
+    # Bantu adicionais sem dump dedicado no Kaikki.org (mantidas no mapeamento abaixo):
+    # "Kimbundu", "Umbundu", "Kikongo", "Chokwe", "Fon"
 }
 
 # Mapeamento de línguas → família de modelo
@@ -101,10 +105,30 @@ LANGUAGE_FAMILIES = {
     "Yoruba": "african",
     "Kimbundu": "african",
     "Kikongo": "african",
+    "Kongo": "african",
     "Umbundu": "african",
     "Chokwe": "african",
     "Fon": "african",
     "Ewe": "african",
+    # Indígenas → encoder contrastivo unificado sobre definições
+    "Old Tupi": "indigenous",
+}
+
+# Classes gramaticais ruidosas excluídas na limpeza de lemas
+SKIP_POS = {
+    "affix",
+    "prefix",
+    "suffix",
+    "infix",
+    "interfix",
+    "circumfix",
+    "character",
+    "symbol",
+    "punct",
+    "letter",
+    "phrase",
+    "proverb",
+    "contraction",
 }
 
 # =============================================================================
@@ -150,9 +174,22 @@ LANGUAGE_NAME_MAP = {
     "umbundu": "Umbundu",
     "quicongo": "Kikongo",
     "kikongo": "Kikongo",
+    "kongo": "Kongo",
     "chokwe": "Chokwe",
     "fon": "Fon",
     "ewe": "Ewe",
+    "old tupi": "Old Tupi",
+    "tupi antigo": "Old Tupi",
+    "tupi": "Old Tupi",
+    "old french": "French",
+    "middle french": "French",
+    "old spanish": "Spanish",
+    "vulgar latin": "Latin",
+    "late latin": "Latin",
+    "medieval latin": "Latin",
+    "new latin": "Latin",
+    "ecclesiastical latin": "Latin",
+    "andalusian arabic": "Arabic",
     "galaico-português": "Portuguese",
     "galaico-portugues": "Portuguese",
     "português": "Portuguese",
@@ -198,16 +235,21 @@ def normalize_language_name(name: str) -> str:
 # Modelos de Embeddings
 # =============================================================================
 
+# Encoder semântico contrastivo unificado (para comparações sobre definições)
+CONTRASTIVE_SEMANTIC_MODEL = "intfloat/multilingual-e5-base"
+
 # Versões 'base' por padrão para caber na GTX 1650 (4GB VRAM)
 EMBEDDING_MODELS = {
     "european": "xlm-roberta-base",
     "african": "Davlan/afro-xlmr-base",
+    "indigenous": CONTRASTIVE_SEMANTIC_MODEL,
 }
 
 # Versões 'large' (opcional — usar com FP16 e batch 1)
 EMBEDDING_MODELS_LARGE = {
     "european": "xlm-roberta-large",
     "african": "Davlan/afro-xlmr-large",
+    "indigenous": CONTRASTIVE_SEMANTIC_MODEL,
 }
 
 # Usar modelos large? (requer FP16, batch 1)
@@ -222,7 +264,7 @@ DEVICE = "cuda"
 USE_FP16 = True  # FP16 na GPU GTX 1650
 
 # Batch sizes
-EMBEDDING_BATCH_SIZE = 16
+EMBEDDING_BATCH_SIZE = 64
 PHONETIC_BATCH_SIZE = 1000  # Comparações fonéticas são CPU-bound
 
 # =============================================================================
@@ -231,6 +273,8 @@ PHONETIC_BATCH_SIZE = 1000  # Comparações fonéticas são CPU-bound
 
 # Top-K candidatas fonéticas para passar à etapa semântica
 PHONETIC_TOP_K = 10
+PHONETIC_TOP_K_PER_LANG = 10
+PHONETIC_COARSE_PER_LANG = 250
 
 # =============================================================================
 # Score Combinado (desativado por padrão)

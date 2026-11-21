@@ -4,20 +4,17 @@ Fase 4 — Pipeline completo: da coleta ao dataset final.
 Orquestra todas as fases:
 1. Coleta de dados (PT e estrangeiro)
 2. Comparação fonética (Top-K candidatas)
-3. Comparação semântica (re-rankeamento por embeddings)
-4. Montagem do dataset final com todas as colunas
-
-Também oferece modo --validate-only para rodar no subset de validação.
+3. Comparação semântica (re-rankeamento por embeddings / definições / reranker neural)
+4. Montagem do dataset final com todas as colunas e métricas de validação
 """
 
-import sentencepiece  # Deve vir antes de pandas/torch no Windows para evitar Access Violation
+import sentencepiece  # noqa: F401  # Deve vir antes de pandas/torch no Windows
 import json
 import logging
 from pathlib import Path
 from typing import Optional
 
 import pandas as pd
-from tqdm import tqdm
 
 import sys
 if hasattr(sys.stdout, "reconfigure"):
@@ -27,13 +24,12 @@ if hasattr(sys.stderr, "reconfigure"):
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import (
     PT_WORDS_CSV,
+    PT_UNKNOWN_CLEAN_CSV,
     FOREIGN_WORDS_CSV,
     PHONETIC_RESULTS_CSV,
     SEMANTIC_RESULTS_CSV,
     FINAL_DATASET_CSV,
     FINAL_DATASET_XLSX,
-    FINAL_DIR,
-    PROCESSED_DIR,
     PHONETIC_TOP_K,
     USE_COMBINED_SCORE,
     ALPHA,
@@ -46,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Score Combinado (opcional)
+# Score Combinado
 # ─────────────────────────────────────────────────────────────────────────────
 
 def compute_combined_score(
@@ -60,17 +56,16 @@ def compute_combined_score(
     Score combinado: α * (1 - dist_fon_norm) + β * sim_sem
 
     A distância fonética é normalizada para [0, 1] dividindo pelo max observado.
-    A similaridade semântica já está em [-1, 1], mapeamos para [0, 1].
-
-    Resultado: valor entre 0 e 1 (maior = melhor candidata).
+    A similaridade semântica em [-1, 1] é mapeada para [0, 1].
+    Resultado: valor entre 0 e (alpha + beta) (maior = melhor candidata).
     """
     if distancia_fonetica == float("inf"):
         fon_norm = 0.0
     else:
-        fon_norm = 1.0 - min(distancia_fonetica / max_distancia_fonetica, 1.0)
+        denom = max_distancia_fonetica if max_distancia_fonetica > 0 else 1.0
+        fon_norm = 1.0 - min(float(distancia_fonetica) / denom, 1.0)
 
-    sem_norm = (similaridade_semantica + 1.0) / 2.0  # mapeia [-1,1] → [0,1]
-
+    sem_norm = (float(similaridade_semantica) + 1.0) / 2.0
     return alpha * fon_norm + beta * sem_norm
 
 
@@ -85,8 +80,7 @@ def load_pt_words(
     """
     Carrega o dataset de palavras PT e filtra conforme o objetivo:
     - 'test': palavras COM 'origem_imediata' definida, para testar/validar o pipeline.
-    - 'real': palavras SEM 'origem_imediata' (origem desconhecida de verdade),
-      para o processamento real de descoberta etimológica.
+    - 'real': palavras SEM 'origem_imediata' (origem desconhecida de verdade).
     - 'all': todas as palavras do CSV sem filtro.
     """
     if not csv_path.exists():
@@ -97,7 +91,7 @@ def load_pt_words(
 
     total_words = len(df)
     if "origem_imediata" not in df.columns:
-        logger.warning(f"Coluna 'origem_imediata' não encontrada em {csv_path}. Usando todas as {total_words} palavras.")
+        logger.info(f"Carregadas {total_words} palavras de {csv_path} (sem coluna 'origem_imediata').")
         return df
 
     origem_clean = df["origem_imediata"].fillna("").astype(str).str.strip()
@@ -107,14 +101,14 @@ def load_pt_words(
         filtered_df = df[is_defined].copy()
         logger.info(
             f"[MODO TESTE/VALIDAÇÃO] Selecionadas {len(filtered_df)}/{total_words} palavras "
-            "com 'origem_imediata' definida para testar o pipeline."
+            "com 'origem_imediata' definida."
         )
         return filtered_df
     elif mode == "real":
         filtered_df = df[~is_defined].copy()
         logger.info(
             f"[MODO PROCESSAMENTO REAL] Selecionadas {len(filtered_df)}/{total_words} palavras "
-            "sem 'origem_imediata' (origem desconhecida de verdade) para o processamento de verdade."
+            "sem 'origem_imediata'."
         )
         return filtered_df
     elif mode == "all":
@@ -132,79 +126,109 @@ def build_final_dataset(
     semantic_results: list[dict],
     pt_words_df: pd.DataFrame,
     use_combined_score: bool = USE_COMBINED_SCORE,
+    alpha: float = ALPHA,
+    beta: float = BETA,
+    top_n_json: int = 10,
 ) -> pd.DataFrame:
     """
-    Monta o dataset final a partir dos resultados semânticos + dados PT originais.
+    Monta o dataset final a partir dos resultados semânticos/reranker + dados PT originais.
 
-    Colunas:
-    - palavra_pt, fonetica_pt, definicao_pt
-    - palavra_estrangeira, fonetica_estrangeira, lingua_origem
-    - distancia_fonetica, similaridade_semantica
-    - score_combinado (se ativado)
-    - top10_candidatas (JSON)
-    - origem_imediata (se disponível no CSV PT)
+    Quando `use_combined_score=True`, calcula o score combinado para TODAS as
+    candidatas e reordena antes de selecionar a melhor (Top-1).
     """
-    # Index de definições e origem imediata das palavras PT
     pt_definitions = {}
     pt_origens = {}
+    pt_pos = {}
     if "definicao" in pt_words_df.columns:
         for _, row in pt_words_df.iterrows():
-            pt_definitions[row["palavra"]] = row.get("definicao", "")
+            pt_definitions[row["palavra"]] = "" if pd.isna(row.get("definicao")) else str(row.get("definicao", ""))
+    if "pos" in pt_words_df.columns:
+        for _, row in pt_words_df.iterrows():
+            pt_pos[row["palavra"]] = "" if pd.isna(row.get("pos")) else str(row.get("pos", ""))
     has_origem_col = ("origem_imediata" in pt_words_df.columns) or any("origem_imediata" in e for e in semantic_results)
     if "origem_imediata" in pt_words_df.columns:
         for _, row in pt_words_df.iterrows():
             orig = row.get("origem_imediata", "")
             pt_origens[row["palavra"]] = "" if pd.isna(orig) else str(orig).strip()
 
-    rows = []
-
-    # Para calcular a normalização do score combinado, precisamos do max de distância
     all_distances = []
     for entry in semantic_results:
         for cand in entry.get("candidatas_semanticas", []):
             d = cand.get("distancia_fonetica", float("inf"))
-            if d != float("inf"):
-                all_distances.append(d)
-    max_dist = max(all_distances) if all_distances else 50.0
+            if d != float("inf") and pd.notna(d):
+                all_distances.append(float(d))
+    max_dist = max(all_distances) if all_distances else 1.0
 
+    has_def_estrangeira = any(
+        "definicao_estrangeira" in c
+        for e in semantic_results
+        for c in e.get("candidatas_semanticas", [])
+    )
+    has_sim_def = any(
+        "similaridade_definicao" in c
+        for e in semantic_results
+        for c in e.get("candidatas_semanticas", [])
+    )
+    has_reranker = any(
+        "score_reranker" in c
+        for e in semantic_results
+        for c in e.get("candidatas_semanticas", [])
+    )
+    has_confianca = any("confianca" in e for e in semantic_results)
+
+    rows = []
     for entry in semantic_results:
         pt_word = entry["palavra_pt"]
         pt_ipa = entry.get("fonetica_pt", "")
-        candidates = entry.get("candidatas_semanticas", [])
+        candidates = [dict(c) for c in entry.get("candidatas_semanticas", [])]
 
-        # Melhor candidata (Top-1 semântico)
+        if use_combined_score and candidates:
+            for cand in candidates:
+                sim_val = cand.get("similaridade_definicao", cand.get("similaridade_semantica", 0.0))
+                dist_val = cand.get("distancia_fonetica", float("inf"))
+                cand["score_combinado"] = round(
+                    compute_combined_score(
+                        dist_val,
+                        sim_val,
+                        max_distancia_fonetica=max_dist,
+                        alpha=alpha,
+                        beta=beta,
+                    ),
+                    4,
+                )
+            candidates.sort(key=lambda x: x["score_combinado"], reverse=True)
+
         best = candidates[0] if candidates else {}
 
         row = {
             "palavra_pt": pt_word,
             "fonetica_pt": pt_ipa,
-            "definicao_pt": pt_definitions.get(pt_word, ""),
+            "definicao_pt": pt_definitions.get(pt_word, entry.get("definicao_pt", "")),
             "palavra_estrangeira": best.get("palavra_estrangeira", ""),
-            "melhor_candidata": best.get("palavra_estrangeira", ""),
             "fonetica_estrangeira": best.get("fonetica_estrangeira", ""),
             "lingua_origem": best.get("lingua_origem", ""),
             "distancia_fonetica": best.get("distancia_fonetica", ""),
             "similaridade_semantica": best.get("similaridade_semantica", ""),
         }
 
-        # Preserva origem_imediata se existir
+        if has_def_estrangeira:
+            row["definicao_estrangeira"] = best.get("definicao_estrangeira", "")
+        if pt_pos or "pos_pt" in entry:
+            row["pos_pt"] = pt_pos.get(pt_word, entry.get("pos_pt", ""))
+            row["pos_estrangeira"] = best.get("pos_estrangeira", "")
+        if has_sim_def:
+            row["similaridade_definicao"] = best.get("similaridade_definicao", "")
+        if has_reranker:
+            row["score_reranker"] = best.get("score_reranker", "")
+        if has_confianca:
+            row["confianca"] = entry.get("confianca", "")
+            row["status_confianca"] = entry.get("status_confianca", "")
         if has_origem_col:
             row["origem_imediata"] = pt_origens.get(pt_word, entry.get("origem_imediata", ""))
-
-        # Score combinado
         if use_combined_score and best:
-            row["score_combinado"] = round(
-                compute_combined_score(
-                    best.get("distancia_fonetica", float("inf")),
-                    best.get("similaridade_semantica", 0.0),
-                    max_distancia_fonetica=max_dist,
-                ),
-                4,
-            )
+            row["score_combinado"] = best["score_combinado"]
 
-        # Top-10 candidatas como JSON
-        row["top10_candidatas"] = json.dumps(candidates, ensure_ascii=False)
-
+        row["top10_candidatas"] = json.dumps(candidates[:top_n_json], ensure_ascii=False)
         rows.append(row)
 
     df = pd.DataFrame(rows)
@@ -220,11 +244,9 @@ def save_final_dataset(
     """Salva o dataset final em CSV e opcionalmente XLSX."""
     csv_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # CSV
     df.to_csv(csv_path, index=False, encoding="utf-8")
     logger.info(f"CSV final salvo: {csv_path}")
 
-    # XLSX
     xlsx_out = None
     if xlsx_path:
         try:
@@ -246,20 +268,9 @@ def evaluate_on_validation_set(
     validation_words: Optional[dict] = None,
 ) -> dict:
     """
-    Avalia o pipeline no subset de validação.
-
-    Estratégia:
-    1. Se o DataFrame contiver a coluna 'origem_imediata' com valores preenchidos,
-       usa essas palavras anotadas diretamente para testar a acurácia da pipeline.
-    2. Caso contrário (ou se validation_words for explicitamente passado e não houver
-       anotações em 'origem_imediata'), avalia no dicionário `validation_words`.
-
-    Métricas:
-    - Accuracy@1: Top-1 candidata é a língua correta
-    - Accuracy@5: Língua correta está no Top-5
-    - Accuracy@10: Língua correta está no Top-10
+    Avalia o pipeline no subset de validação (via 'origem_imediata' ou dicionário explícito).
+    Calcula Accuracy@1, @5 e @10.
     """
-    # 1. Avaliação via coluna 'origem_imediata' no DataFrame
     has_origem_col = "origem_imediata" in df.columns
     test_rows = (
         df[df["origem_imediata"].notna() & (df["origem_imediata"].astype(str).str.strip() != "")]
@@ -267,7 +278,6 @@ def evaluate_on_validation_set(
         else pd.DataFrame()
     )
 
-    # Se validation_words foi passado explicitamente e nenhuma linha tem origem_imediata, usa validation_words
     if not test_rows.empty and validation_words is None:
         total = 0
         correct_at_1 = 0
@@ -284,7 +294,6 @@ def evaluate_on_validation_set(
             top1_raw = str(row.get("lingua_origem", "")).strip()
             top1_canonical = normalize_language_name(top1_raw)
 
-            # Top-K (decodifica JSON)
             candidates_json = row.get("top10_candidatas", "[]")
             try:
                 candidates = json.loads(candidates_json)
@@ -335,13 +344,10 @@ def evaluate_on_validation_set(
         logger.info(f"  Accuracy@10: {metrics['accuracy_at_10']:.1%}  ({correct_at_10}/{total})")
         return metrics
 
-    # 2. Fallback: avaliação no dicionário de validação (ex.: VALIDATION_WORDS)
     val_dict = validation_words if validation_words is not None else VALIDATION_WORDS
 
-    # Se validation_words não foi passado explicitamente e nenhuma palavra de validação está no dataset,
-    # significa que estamos no modo de inferência real (palavras de origem desconhecida de verdade).
     if validation_words is None and not any(w in df["palavra_pt"].values for w in val_dict):
-        logger.info("Nenhuma palavra de validação encontrada no dataset (esperado no modo 'real' de inferência). Validação pulada.")
+        logger.info("Nenhuma palavra de validação encontrada no dataset (modo inferência real). Validação pulada.")
         return {
             "total_validation_words": 0,
             "accuracy_at_1": 0.0,
@@ -367,13 +373,10 @@ def evaluate_on_validation_set(
 
         total += 1
         expected_lang = normalize_language_name(expected["origin"])
-
-        # Top-1
         top1_lang = normalize_language_name(row.iloc[0].get("lingua_origem", ""))
         if top1_lang == expected_lang:
             correct_at_1 += 1
 
-        # Top-K (decodifica JSON)
         candidates_json = row.iloc[0].get("top10_candidatas", "[]")
         try:
             candidates = json.loads(candidates_json)
@@ -381,7 +384,6 @@ def evaluate_on_validation_set(
             candidates = []
 
         candidate_langs = [normalize_language_name(c.get("lingua_origem", "")) for c in candidates]
-
         if expected_lang in candidate_langs[:5]:
             correct_at_5 += 1
         if expected_lang in candidate_langs[:10]:
@@ -403,7 +405,6 @@ def evaluate_on_validation_set(
     logger.info(f"  Accuracy@1:  {metrics['accuracy_at_1']:.1%}  ({correct_at_1}/{total})")
     logger.info(f"  Accuracy@5:  {metrics['accuracy_at_5']:.1%}  ({correct_at_5}/{total})")
     logger.info(f"  Accuracy@10: {metrics['accuracy_at_10']:.1%}  ({correct_at_10}/{total})")
-
     return metrics
 
 
@@ -418,20 +419,16 @@ def run_full_pipeline(
     validate_only: bool = False,
     mode: Optional[str] = None,
     download_strategy: str = "per-language",
+    use_combined_score: bool = USE_COMBINED_SCORE,
+    alpha: float = ALPHA,
+    beta: float = BETA,
+    top_k: int = PHONETIC_TOP_K,
+    semantic_method: str = "contrastive_def",
+    pt_csv_path: Optional[Path] = None,
+    strict_unknown: bool = True,
 ):
     """
     Executa o pipeline completo de ponta a ponta.
-
-    Args:
-        skip_download: Pular download (usar dados locais)
-        skip_phonetic: Pular comparação fonética (usar resultados salvos)
-        skip_semantic: Pular comparação semântica (usar resultados salvos)
-        validate_only: Rodar apenas no subset de validação (com origem_imediata definida)
-        mode: 'test' (usa palavras com origem_imediata para testar o pipeline),
-              'real' (usa palavras sem origem_imediata para o processamento de verdade),
-              'all' (todas as palavras do CSV sem filtro).
-              Se None, assume 'test' se validate_only=True, senão 'real'.
-        download_strategy: "per-language" ou "global-dump"
     """
     from src.data_collection import (
         download_kaikki_pt,
@@ -439,8 +436,10 @@ def run_full_pipeline(
         save_pt_words_csv,
     )
     from src.foreign_dataset_builder import (
+        download_kaikki_all,
         download_kaikki_by_language,
         extract_foreign_words_from_file,
+        extract_foreign_words_from_global_dump,
         save_foreign_words_csv,
     )
     from src.phonetic_comparison import (
@@ -457,24 +456,21 @@ def run_full_pipeline(
     if mode is None:
         mode = "test" if validate_only else "real"
 
+    target_pt_csv = pt_csv_path or (PT_UNKNOWN_CLEAN_CSV if (strict_unknown and PT_UNKNOWN_CLEAN_CSV.exists()) else PT_WORDS_CSV)
+
     # ── Fase 1a: Dataset PT ──
     print("\n" + "=" * 60)
     print("FASE 1a: Coleta e seleção de palavras PT")
     print("=" * 60)
 
-    if not PT_WORDS_CSV.exists() or not skip_download:
+    if not target_pt_csv.exists() or not skip_download:
         if not skip_download:
             download_kaikki_pt()
-        pt_words = extract_unknown_origin_words()
-        save_pt_words_csv(pt_words)
+        pt_words = extract_unknown_origin_words(strict_unknown=strict_unknown)
+        save_pt_words_csv(pt_words, output_path=target_pt_csv)
 
-    pt_words_df = load_pt_words(PT_WORDS_CSV, mode=mode)
-    if mode == "test":
-        print(f"  → [MODO TESTE/VALIDAÇÃO] {len(pt_words_df)} palavras com 'origem_imediata' definida para testar o pipeline.")
-    elif mode == "real":
-        print(f"  → [MODO PROCESSAMENTO REAL] {len(pt_words_df)} palavras sem 'origem_imediata' (origem desconhecida de verdade).")
-    else:
-        print(f"  → [MODO TODAS] {len(pt_words_df)} palavras PT selecionadas.")
+    pt_words_df = load_pt_words(target_pt_csv, mode=mode)
+    print(f"  → {len(pt_words_df)} palavras PT selecionadas (modo '{mode}') de {target_pt_csv.name}")
 
     # ── Fase 1b: Dataset Estrangeiro ──
     print("\n" + "=" * 60)
@@ -487,19 +483,22 @@ def run_full_pipeline(
     else:
         from config import TARGET_LANGUAGES, RAW_DIR
 
-        all_foreign = []
-        for lang in sorted(TARGET_LANGUAGES):
+        if download_strategy == "global-dump":
             if not skip_download:
-                jsonl_path = download_kaikki_by_language(lang)
-                if jsonl_path is None:
-                    continue
-            else:
-                jsonl_path = RAW_DIR / f"kaikki_{lang.lower().replace(' ', '_')}.jsonl"
-                if not jsonl_path.exists():
-                    continue
-
-            words = extract_foreign_words_from_file(jsonl_path, lang)
-            all_foreign.extend(words)
+                download_kaikki_all()
+            all_foreign = extract_foreign_words_from_global_dump(target_languages=TARGET_LANGUAGES)
+        else:
+            all_foreign = []
+            for lang in sorted(TARGET_LANGUAGES):
+                if not skip_download:
+                    jsonl_path = download_kaikki_by_language(lang)
+                    if jsonl_path is None:
+                        continue
+                else:
+                    jsonl_path = RAW_DIR / f"kaikki_{lang.lower().replace(' ', '_')}.jsonl"
+                    if not jsonl_path.exists():
+                        continue
+                all_foreign.extend(extract_foreign_words_from_file(jsonl_path, lang))
 
         save_foreign_words_csv(all_foreign)
         foreign_df = pd.read_csv(FOREIGN_WORDS_CSV, encoding="utf-8")
@@ -516,7 +515,7 @@ def run_full_pipeline(
         logger.info(f"Usando resultados fonéticos existentes: {PHONETIC_RESULTS_CSV}")
         phonetic_results = load_phonetic_results()
     else:
-        phonetic_results = compute_phonetic_top_k(pt_words_df, foreign_df)
+        phonetic_results = compute_phonetic_top_k(pt_words_df, foreign_df, top_k=top_k)
         save_phonetic_results(phonetic_results)
 
     print(f"  → {len(phonetic_results)} palavras com candidatas fonéticas")
@@ -529,7 +528,6 @@ def run_full_pipeline(
     if skip_semantic and SEMANTIC_RESULTS_CSV.exists():
         logger.info(f"Usando resultados semânticos existentes: {SEMANTIC_RESULTS_CSV}")
         semantic_df = pd.read_csv(SEMANTIC_RESULTS_CSV, encoding="utf-8")
-        # Reconstruir lista de dicts
         semantic_results = []
         for _, row in semantic_df.iterrows():
             cands = json.loads(row.get("candidatas_json", "[]"))
@@ -543,7 +541,12 @@ def run_full_pipeline(
             semantic_results.append(item)
     else:
         mm = ModelManager()
-        semantic_results = rerank_candidates_semantic(phonetic_results, model_manager=mm)
+        if "method" in rerank_candidates_semantic.__code__.co_varnames:
+            semantic_results = rerank_candidates_semantic(
+                phonetic_results, model_manager=mm, method=semantic_method
+            )
+        else:
+            semantic_results = rerank_candidates_semantic(phonetic_results, model_manager=mm)
         save_semantic_results(semantic_results)
 
     print(f"  → {len(semantic_results)} palavras com candidatas semânticas")
@@ -553,7 +556,13 @@ def run_full_pipeline(
     print("FASE 4: Montagem do dataset final")
     print("=" * 60)
 
-    final_df = build_final_dataset(semantic_results, pt_words_df)
+    final_df = build_final_dataset(
+        semantic_results,
+        pt_words_df,
+        use_combined_score=use_combined_score,
+        alpha=alpha,
+        beta=beta,
+    )
     csv_path, xlsx_path = save_final_dataset(final_df)
 
     print(f"  → Dataset final: {csv_path}")
@@ -566,7 +575,6 @@ def run_full_pipeline(
     print("=" * 60)
 
     metrics = evaluate_on_validation_set(final_df)
-
     print("\n" + "=" * 60)
     print("✅ PIPELINE CONCLUÍDO COM SUCESSO")
     print("=" * 60)
@@ -585,26 +593,19 @@ def main():
     parser.add_argument("--skip-download", action="store_true", help="Pular download de dados")
     parser.add_argument("--skip-phonetic", action="store_true", help="Usar resultados fonéticos salvos")
     parser.add_argument("--skip-semantic", action="store_true", help="Usar resultados semânticos salvos")
-    parser.add_argument(
-        "--validate-only", action="store_true",
-        help="Rodar apenas no subset de validação (palavras com 'origem_imediata' definida para testar o pipeline)"
-    )
-    parser.add_argument(
-        "--mode", choices=["real", "test", "all"], default=None,
-        help="Modo de seleção de palavras PT: 'test' (palavras com origem_imediata para validação), 'real' (palavras sem origem_imediata para processamento de verdade), 'all' (todas)"
-    )
-    parser.add_argument(
-        "--all-words", action="store_true",
-        help="Processar todas as palavras sem filtro (equivalente a --mode all)"
-    )
-    parser.add_argument(
-        "--download-strategy", choices=["per-language", "global-dump"],
-        default="per-language", help="Estratégia de download do dataset estrangeiro"
-    )
+    parser.add_argument("--validate-only", action="store_true", help="Rodar apenas no subset de validação")
+    parser.add_argument("--mode", choices=["real", "test", "all"], default=None)
+    parser.add_argument("--all-words", action="store_true", help="Equivalente a --mode all")
+    parser.add_argument("--download-strategy", choices=["per-language", "global-dump"], default="per-language")
+    parser.add_argument("--use-combined-score", action="store_true", help="Reordenar pelo score combinado fonético + semântico")
+    parser.add_argument("--alpha", type=float, default=ALPHA, help="Peso fonético do score combinado")
+    parser.add_argument("--beta", type=float, default=BETA, help="Peso semântico do score combinado")
+    parser.add_argument("--top-k", type=int, default=PHONETIC_TOP_K, help="Número de candidatas fonéticas")
+    parser.add_argument("--semantic-method", choices=["contrastive_def", "centered_word", "legacy_word"], default="contrastive_def")
+    parser.add_argument("--pt-csv", type=str, default=None, help="Caminho customizado do CSV de palavras PT")
     args = parser.parse_args()
 
     mode = "all" if args.all_words else args.mode
-
     run_full_pipeline(
         skip_download=args.skip_download,
         skip_phonetic=args.skip_phonetic,
@@ -612,9 +613,14 @@ def main():
         validate_only=args.validate_only,
         mode=mode,
         download_strategy=args.download_strategy,
+        use_combined_score=args.use_combined_score,
+        alpha=args.alpha,
+        beta=args.beta,
+        top_k=args.top_k,
+        semantic_method=args.semantic_method,
+        pt_csv_path=Path(args.pt_csv) if args.pt_csv else None,
     )
 
 
 if __name__ == "__main__":
     main()
-
