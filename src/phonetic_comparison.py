@@ -98,6 +98,33 @@ def ipa_to_skeleton(clean_ipa: str) -> str:
     return s.translate(_SKELETON_MAP)
 
 
+def ipa_consonants_only(clean_ipa: str) -> str:
+    """Extrai esqueleto consonantal removendo vogais (útil para Árabe e alternâncias vocálicas)."""
+    skel = ipa_to_skeleton(clean_ipa)
+    return "".join(ch for ch in skel if ch != "V")
+
+
+_COMMON_SUFFIXES = (
+    "mento", "mente", "amento", "imento", "isation", "ization",
+    "acao", "icao", "sion", "tion", "sao", "cao",
+    "idade", "tate", "tas", "bilis", "ivel", "ible", "avel", "able",
+    "ario", "aria", "aire", "arius", "orium", "orio",
+    "ismo", "isme", "ista", "iste", "izar", "iser", "ize",
+    "ear", "iar", "uar", "ar", "er", "ir", "re",
+    "us", "um", "is", "os", "as", "es", "en", "on", "o", "a", "e", "y",
+)
+
+
+def strip_common_suffix(ascii_word: str) -> str:
+    """Remove sufixo morfológico frequente preservando radical mínimo de 3 caracteres."""
+    if not ascii_word or len(ascii_word) <= 4:
+        return ascii_word
+    for suf in _COMMON_SUFFIXES:
+        if ascii_word.endswith(suf) and (len(ascii_word) - len(suf)) >= 3:
+            return ascii_word[: -len(suf)]
+    return ascii_word
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # PanPhon Distance
 # ─────────────────────────────────────────────────────────────────────────────
@@ -294,7 +321,12 @@ def _strat_worker_task(item):
     raw_pt_ipa = item["fonetica_ipa"]
     clean_pt = normalize_ipa(raw_pt_ipa)
     skel_pt = ipa_to_skeleton(clean_pt)
+    cons_pt = ipa_consonants_only(clean_pt)
     ascii_pt = fold_ascii(pt_word)
+    stem_pt = strip_common_suffix(ascii_pt)
+    clean_pt_no_al = clean_pt[2:] if (len(clean_pt) >= 5 and clean_pt.startswith(("al", "aw", "aʁ", "as", "az"))) else ""
+    skel_no_al = ipa_to_skeleton(clean_pt_no_al) if clean_pt_no_al else ""
+    cons_no_al = ipa_consonants_only(clean_pt_no_al) if clean_pt_no_al else ""
     top_k_per_lang, coarse_per_lang = _STRAT_PARAMS
 
     if not clean_pt:
@@ -305,67 +337,122 @@ def _strat_worker_task(item):
         return out
 
     pt_len = len(clean_pt)
-    max_diff = max(3, int(round(0.6 * pt_len)))
+    pt_al_len = len(clean_pt_no_al)
+    pt_ascii_len = len(ascii_pt)
+    pt_stem_len = len(stem_pt)
+    max_diff = max(4, int(round(0.65 * pt_len)))
     all_candidates = []
+
+    half_coarse = max(top_k_per_lang * 2, coarse_per_lang // 2)
 
     for lang, bucket in _STRAT_DATA.items():
         words = bucket["palavra"]
         raw_ipas = bucket["raw_ipa"]
         clean_ipas = bucket["clean_ipa"]
         skels = bucket["skel"]
+        conss = bucket["cons"]
         asciis = bucket["ascii"]
+        stems = bucket["stem"]
         defs = bucket["definicao"]
         poss = bucket["pos"]
 
-        # Estágio 2a: Poda ultra-rápida via editdistance (IPA + esqueleto articulatório)
-        coarse_scored = []
+        is_arabic = (lang == "Arabic")
+        phon_scored = []
+        ortho_scored = []
+
+        # Estágio 2a: Poda multi-visão ultra-rápida (fonética IPA+esqueleto+consoantes E ortográfica/stem)
         for idx, f_clean in enumerate(clean_ipas):
             f_len = len(f_clean)
-            if abs(f_len - pt_len) > max_diff:
-                continue
-            denom = pt_len if pt_len > f_len else f_len
-            ed_ipa = editdistance.eval(clean_pt, f_clean) / denom
             f_skel = skels[idx]
-            denom_s = max(len(skel_pt), len(f_skel), 1)
-            ed_skel = editdistance.eval(skel_pt, f_skel) / denom_s
-            coarse_score = 0.65 * ed_ipa + 0.35 * ed_skel
-            coarse_scored.append((coarse_score, idx))
+            f_cons = conss[idx]
 
-        # Fallback se poda de comprimento foi estrita demais (línguas pequenas)
-        if len(coarse_scored) < top_k_per_lang:
-            coarse_scored = []
-            for idx, f_clean in enumerate(clean_ipas):
-                denom = max(pt_len, len(f_clean), 1)
-                ed_ipa = editdistance.eval(clean_pt, f_clean) / denom
-                f_skel = skels[idx]
-                denom_s = max(len(skel_pt), len(f_skel), 1)
-                ed_skel = editdistance.eval(skel_pt, f_skel) / denom_s
-                coarse_scored.append((0.65 * ed_ipa + 0.35 * ed_skel, idx))
+            # Visão fonética (inclui teste sem prefixo 'al-' para Árabe)
+            ok_len = abs(f_len - pt_len) <= max_diff or (is_arabic and pt_al_len > 0 and abs(f_len - pt_al_len) <= max_diff)
+            if ok_len:
+                ed_ipa = editdistance.eval(clean_pt, f_clean) / max(pt_len, f_len, 1)
+                ed_skel = editdistance.eval(skel_pt, f_skel) / max(len(skel_pt), len(f_skel), 1)
+                ed_cons = editdistance.eval(cons_pt, f_cons) / max(len(cons_pt), len(f_cons), 1)
+                p_score = 0.55 * ed_ipa + 0.25 * ed_skel + 0.20 * ed_cons
 
-        coarse_scored.sort(key=lambda x: x[0])
-        shortlist = coarse_scored[:coarse_per_lang]
+                if is_arabic and pt_al_len > 0:
+                    ed_ipa_a = editdistance.eval(clean_pt_no_al, f_clean) / max(pt_al_len, f_len, 1)
+                    ed_skel_a = editdistance.eval(skel_no_al, f_skel) / max(len(skel_no_al), len(f_skel), 1)
+                    ed_cons_a = editdistance.eval(cons_no_al, f_cons) / max(len(cons_no_al), len(f_cons), 1)
+                    p_score_a = 0.55 * ed_ipa_a + 0.25 * ed_skel_a + 0.20 * ed_cons_a
+                    if p_score_a < p_score:
+                        p_score = p_score_a
+                phon_scored.append((p_score, idx))
 
-        # Estágio 2b: PanPhon exato em 26 features articulatórias
+            # Visão ortográfica/radical (para línguas de escrita latina)
+            if not is_arabic and pt_ascii_len > 0:
+                f_ascii = asciis[idx]
+                if f_ascii and abs(len(f_ascii) - pt_ascii_len) <= max_diff:
+                    ed_asc = editdistance.eval(ascii_pt, f_ascii) / max(pt_ascii_len, len(f_ascii), 1)
+                    f_stem = stems[idx]
+                    ed_stm = editdistance.eval(stem_pt, f_stem) / max(pt_stem_len, len(f_stem), 1)
+                    ortho_scored.append((0.55 * ed_asc + 0.45 * ed_stm, idx))
+
+        if len(phon_scored) < top_k_per_lang:
+            phon_scored = [
+                (
+                    0.65 * (editdistance.eval(clean_pt, fc) / max(pt_len, len(fc), 1))
+                    + 0.35 * (editdistance.eval(skel_pt, skels[i]) / max(len(skel_pt), len(skels[i]), 1)),
+                    i,
+                )
+                for i, fc in enumerate(clean_ipas)
+            ]
+
+        phon_scored.sort(key=lambda x: x[0])
+        if is_arabic or not ortho_scored:
+            shortlist_indices = [idx for _, idx in phon_scored[: min(coarse_per_lang, 220)]]
+        else:
+            ortho_scored.sort(key=lambda x: x[0])
+            seen_idx = set()
+            shortlist_indices = []
+            for _, idx in phon_scored[:half_coarse]:
+                if idx not in seen_idx:
+                    seen_idx.add(idx)
+                    shortlist_indices.append(idx)
+            for _, idx in ortho_scored[:half_coarse]:
+                if idx not in seen_idx:
+                    seen_idx.add(idx)
+                    shortlist_indices.append(idx)
+
+        # Estágio 2b: PanPhon 26-dim na shortlist
         lang_candidates = []
-        for coarse_s, idx in shortlist:
+        for idx in shortlist_indices:
             f_clean = clean_ipas[idx]
             dist_norm = _STRAT_COMP.feature_edit_distance_norm(clean_pt, f_clean)
-            dist_weighted = _STRAT_COMP.weighted_feature_edit_distance_norm(clean_pt, f_clean)
             dist_raw = _STRAT_COMP.feature_edit_distance(clean_pt, f_clean)
             dist_prefix = _STRAT_COMP.prefix_distance_norm(clean_pt, f_clean, max_chars=4)
 
+            if is_arabic and clean_pt_no_al:
+                d_no_al = _STRAT_COMP.feature_edit_distance_norm(clean_pt_no_al, f_clean)
+                if d_no_al < dist_norm:
+                    dist_norm = d_no_al
+                    dist_raw = min(dist_raw, _STRAT_COMP.feature_edit_distance(clean_pt_no_al, f_clean))
+                    dist_prefix = min(dist_prefix, _STRAT_COMP.prefix_distance_norm(clean_pt_no_al, f_clean, max_chars=4))
+
             f_skel = skels[idx]
             dist_dolgo = editdistance.eval(skel_pt, f_skel) / max(len(skel_pt), len(f_skel), 1)
+            f_cons = conss[idx]
+            dist_cons = editdistance.eval(cons_pt, f_cons) / max(len(cons_pt), len(f_cons), 1)
 
             f_ascii = asciis[idx]
+            f_stem = stems[idx]
             if ascii_pt and f_ascii:
-                dist_ortho = editdistance.eval(ascii_pt, f_ascii) / max(len(ascii_pt), len(f_ascii), 1)
+                dist_ortho = editdistance.eval(ascii_pt, f_ascii) / max(pt_ascii_len, len(f_ascii), 1)
+                dist_ortho_stem = editdistance.eval(stem_pt, f_stem) / max(pt_stem_len, len(f_stem), 1)
             else:
                 dist_ortho = 1.0
+                dist_ortho_stem = 1.0
 
             len_ratio = min(pt_len, len(f_clean)) / max(pt_len, len(f_clean), 1)
+            hybrid_rank = 0.45 * dist_norm + 0.35 * dist_ortho_stem + 0.20 * dist_cons
 
             lang_candidates.append({
+                "_idx": idx,
+                "_hybrid": hybrid_rank,
                 "palavra_estrangeira": words[idx],
                 "fonetica_estrangeira": raw_ipas[idx],
                 "lingua_origem": lang,
@@ -373,15 +460,42 @@ def _strat_worker_task(item):
                 "pos_estrangeira": poss[idx],
                 "distancia_fonetica": round(dist_norm, 4),
                 "distancia_fonetica_raw": round(dist_raw, 4) if dist_raw != float("inf") else 999.0,
-                "distancia_fonetica_weighted": round(dist_weighted, 4),
                 "distancia_prefixo": round(dist_prefix, 4),
                 "distancia_dolgo": round(dist_dolgo, 4),
+                "distancia_consoantes": round(dist_cons, 4),
                 "distancia_ortografica": round(dist_ortho, 4),
+                "distancia_ortografica_stem": round(dist_ortho_stem, 4),
                 "len_ratio": round(len_ratio, 4),
             })
 
-        lang_candidates.sort(key=lambda c: (c["distancia_fonetica"], c["distancia_fonetica_weighted"], c["distancia_ortografica"]))
-        all_candidates.extend(lang_candidates[:top_k_per_lang])
+        # Seleciona união diversa: melhores puramente fonéticos + melhores híbridos fonético/radical
+        by_phon = sorted(lang_candidates, key=lambda c: (c["distancia_fonetica"], c["distancia_prefixo"]))
+        by_hyb = sorted(lang_candidates, key=lambda c: (c["_hybrid"], c["distancia_fonetica"]))
+
+        n_phon_quota = max(1, (top_k_per_lang * 3) // 5)
+        chosen_lang = []
+        seen_words = set()
+        for cand in by_phon[:n_phon_quota]:
+            k_id = cand["_idx"]
+            if k_id not in seen_words:
+                seen_words.add(k_id)
+                chosen_lang.append(cand)
+        for cand in by_hyb:
+            if len(chosen_lang) >= top_k_per_lang:
+                break
+            k_id = cand["_idx"]
+            if k_id not in seen_words:
+                seen_words.add(k_id)
+                chosen_lang.append(cand)
+
+        # Calcula distância ponderada PanPhon apenas nos <= top_k_per_lang selecionados
+        for cand in chosen_lang:
+            f_clean = clean_ipas[cand["_idx"]]
+            cand["distancia_fonetica_weighted"] = round(_STRAT_COMP.weighted_feature_edit_distance_norm(clean_pt, f_clean), 4)
+            cand.pop("_idx", None)
+            cand.pop("_hybrid", None)
+
+        all_candidates.extend(chosen_lang)
 
     all_candidates.sort(key=lambda c: (c["distancia_fonetica"], c["distancia_fonetica_weighted"]))
     out = dict(item)
@@ -423,12 +537,15 @@ def compute_phonetic_candidates_stratified(
     for lang, grp in fw.groupby("lingua_origem"):
         clean_list = grp["clean_ipa"].tolist()
         word_list = grp["palavra"].astype(str).tolist()
+        ascii_list = [fold_ascii(w) for w in word_list]
         lang_buckets[lang] = {
             "palavra": word_list,
             "raw_ipa": grp["fonetica_ipa"].tolist(),
             "clean_ipa": clean_list,
             "skel": [ipa_to_skeleton(c) for c in clean_list],
-            "ascii": [fold_ascii(w) for w in word_list],
+            "cons": [ipa_consonants_only(c) for c in clean_list],
+            "ascii": ascii_list,
+            "stem": [strip_common_suffix(a) for a in ascii_list],
             "definicao": grp["definicao"].tolist(),
             "pos": grp["pos"].tolist(),
         }

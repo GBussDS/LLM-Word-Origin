@@ -158,8 +158,8 @@ def build_benchmark_datasets(
             code = args.get("2", "").strip()
             etymon = args.get("3", "").strip()
 
-            # Evita palavras idênticas triviais apenas em empréstimos não-adaptados ou mantém com sinalização
-            if not etymon or etymon.startswith("*") or " " in etymon:
+            # Evita símbolos vazios/hífen isolado ou reconstruções hipotéticas '*'
+            if not etymon or etymon in ("-", "–", "—") or len(etymon) < 2 or etymon.startswith("*") or " " in etymon:
                 continue
 
             tgt_lang = LANG_CODE_TO_TARGET.get(code)

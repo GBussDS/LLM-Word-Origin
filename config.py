@@ -273,8 +273,8 @@ PHONETIC_BATCH_SIZE = 1000  # Comparações fonéticas são CPU-bound
 
 # Top-K candidatas fonéticas para passar à etapa semântica
 PHONETIC_TOP_K = 10
-PHONETIC_TOP_K_PER_LANG = 10
-PHONETIC_COARSE_PER_LANG = 250
+PHONETIC_TOP_K_PER_LANG = 25
+PHONETIC_COARSE_PER_LANG = 220
 
 # =============================================================================
 # Score Combinado (desativado por padrão)

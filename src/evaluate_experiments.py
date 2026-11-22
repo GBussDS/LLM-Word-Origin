@@ -55,9 +55,10 @@ from src.semantic_comparison import (
     rerank_candidates_semantic,
 )
 from src.train_reranker import (
+    _imputed_ortho,
     apply_reranker,
     find_target_candidate_index,
-    train_reranker,
+    train_reranker_ensemble,
 )
 
 logger = logging.getLogger(__name__)
@@ -427,63 +428,68 @@ def run_experiments(
     ablation_rows.append(s_cen)
     per_lang_dfs.append(pl_cen)
 
-    # Método 7: Score Combinado Calibrado via Grid Search em Validation
-    best_weights = (0.5, 0.5, 0.05)
+    # Método 7: Score Combinado Calibrado via Grid Search em Validation (com imputação não-latina)
+    best_weights = (0.5, 0.5, 0.25, 0.05)
     best_val_obj = -1.0
-    for w_sem in (0.3, 0.45, 0.6, 0.75):
-        for w_fon in (0.4, 0.6, 0.8, 1.0):
-            for w_pos in (0.0, 0.05, 0.10):
-                val_comb = _rerank_with_scorer(
-                    val_entries,
-                    lambda e, c, ws=w_sem, wf=w_fon, wp=w_pos: (
-                        ws * float(c.get("similaridade_definicao", 0.0))
-                        + 0.15 * float(c.get("similaridade_palavra_def", 0.0))
-                        - wf * float(c.get("distancia_fonetica", 1.0))
-                        - 0.25 * float(c.get("distancia_ortografica", 1.0))
-                        + wp * float(c.get("pos_match", 0.0))
-                    ),
-                )
-                sv, _, _ = evaluate_predictions(val_comb, "tmp")
-                obj = 0.5 * sv["mrr"] + 0.5 * sv["lang_acc_at_1"]
-                if obj > best_val_obj:
-                    best_val_obj = obj
-                    best_weights = (w_sem, w_fon, w_pos)
+    for w_sem in (0.35, 0.5, 0.7):
+        for w_fon in (0.35, 0.5, 0.75):
+            for w_ort in (0.15, 0.35, 0.55):
+                for w_pos in (0.0, 0.05):
+                    val_comb = _rerank_with_scorer(
+                        val_entries,
+                        lambda e, c, ws=w_sem, wf=w_fon, wo=w_ort, wp=w_pos: (
+                            ws * float(c.get("similaridade_definicao", 0.0))
+                            + 0.15 * float(c.get("similaridade_palavra_def", 0.0))
+                            - wf * float(c.get("distancia_fonetica", 1.0))
+                            - wo * _imputed_ortho(c)[1]
+                            + wp * float(c.get("pos_match", 0.0))
+                        ),
+                    )
+                    sv, _, _ = evaluate_predictions(val_comb, "tmp")
+                    obj = 0.5 * sv["mrr"] + 0.5 * sv["lang_acc_at_1"]
+                    if obj > best_val_obj:
+                        best_val_obj = obj
+                        best_weights = (w_sem, w_fon, w_ort, w_pos)
 
-    ws, wf, wp = best_weights
-    logger.info(f"Melhores pesos combinados na validação: w_sem={ws}, w_fon={wf}, w_pos={wp}")
+    ws, wf, wo, wp = best_weights
+    logger.info(f"Melhores pesos combinados na validação: w_sem={ws}, w_fon={wf}, w_ort={wo}, w_pos={wp}")
     comb_test = _rerank_with_scorer(
         test_entries,
         lambda e, c: (
             ws * float(c.get("similaridade_definicao", 0.0))
             + 0.15 * float(c.get("similaridade_palavra_def", 0.0))
             - wf * float(c.get("distancia_fonetica", 1.0))
-            - 0.25 * float(c.get("distancia_ortografica", 1.0))
+            - wo * _imputed_ortho(c)[1]
             + wp * float(c.get("pos_match", 0.0))
         ),
     )
-    s_comb, pl_comb, _ = evaluate_predictions(comb_test, f"7. Score Combinado Calibrado ({ws}/{wf})")
+    s_comb, pl_comb, _ = evaluate_predictions(comb_test, f"7. Score Combinado Calibrado ({ws}/{wf}/{wo})")
     ablation_rows.append(s_comb)
     per_lang_dfs.append(pl_comb)
 
-    # Método 8: Reranker Neural PyTorch (Features-Only)
-    bundle_feat = train_reranker(
+    # Método 8: Reranker Neural PyTorch (Features-Only, Ensemble 3 seeds)
+    bundle_feat = train_reranker_ensemble(
         train_entries,
         val_entries,
+        seeds=(42, 123, 777),
         use_emb_interaction=False,
+        weight_decay=5e-2,
         epochs=epochs,
         save_path=MODELS_DIR / "etymology_reranker_features_only.pt",
         plot_path=None,
     )
     feat_test = apply_reranker(test_entries, bundle_feat)
-    s_rfeat, pl_rfeat, _ = evaluate_predictions(feat_test, "8. Reranker Neural PyTorch (Features-Only)")
+    s_rfeat, pl_rfeat, details_rfeat = evaluate_predictions(feat_test, "8. Reranker Neural PyTorch (Features-Only)")
     ablation_rows.append(s_rfeat)
     per_lang_dfs.append(pl_rfeat)
 
-    # Método 9: Reranker Neural PyTorch (Fused Cross-Modal)
-    bundle_fused = train_reranker(
+    # Método 9: Reranker Neural PyTorch (Fused Cross-Modal Low-Rank Gate, Ensemble 3 seeds)
+    bundle_fused = train_reranker_ensemble(
         train_entries,
         val_entries,
+        seeds=(42, 123, 777),
         use_emb_interaction=True,
+        weight_decay=5e-2,
         epochs=epochs,
         save_path=RERANKER_MODEL_PATH,
         plot_path=FINAL_DIR / "reranker_training_curve.png",
@@ -493,29 +499,40 @@ def run_experiments(
     ablation_rows.append(s_rfused)
     per_lang_dfs.append(pl_rfused)
 
-    # Escolhe melhor modelo neural para análise de erros na validação e calibração
-    best_bundle = bundle_fused if s_rfused["mrr"] >= s_rfeat["mrr"] else bundle_feat
+    # Seleciona melhor modelo neural EXCLUSIVAMENTE pela métrica composta de validação
+    # (priorizando Top-1 accuracy e equilíbrio Macro-F1 entre línguas, sem vazamento do Test)
+    vm_feat = bundle_feat["val_metrics"]
+    vm_fused = bundle_fused["val_metrics"]
+    sel_feat = 0.50 * vm_feat["lang_acc1"] + 0.30 * vm_feat["macro_f1"] + 0.20 * vm_feat["mrr"]
+    sel_fused = 0.50 * vm_fused["lang_acc1"] + 0.30 * vm_fused["macro_f1"] + 0.20 * vm_fused["mrr"]
+    logger.info(
+        f"Seleção no split Val: Features-Only score={sel_feat:.4f} (acc1={vm_feat['lang_acc1']:.4f}, f1={vm_feat['macro_f1']:.4f}, mrr={vm_feat['mrr']:.4f}) | "
+        f"Fused score={sel_fused:.4f} (acc1={vm_fused['lang_acc1']:.4f}, f1={vm_fused['macro_f1']:.4f}, mrr={vm_fused['mrr']:.4f})"
+    )
+    best_bundle = bundle_fused if sel_fused >= sel_feat else bundle_feat
     best_name = "Fused Cross-Modal" if best_bundle is bundle_fused else "Features-Only"
     if best_bundle is bundle_feat:
-        # Salva o melhor também como modelo principal se Features-Only venceu
         import torch
-        torch.save({k: v for k, v in best_bundle.items() if k != "model"}, RERANKER_MODEL_PATH)
+        torch.save({k: v for k, v in best_bundle.items() if k not in ("model", "models")}, RERANKER_MODEL_PATH)
 
     best_val_preds = apply_reranker(val_entries, best_bundle)
     _, _, val_details = evaluate_predictions(best_val_preds, f"Val ({best_name})")
     val_errors = [d for d in val_details if not d["acertou_lang1"]]
     pd.DataFrame(val_errors).to_csv(EXPERIMENTS_DIR / "error_analysis_val.csv", index=False, encoding="utf-8")
 
-    best_test_preds = fused_test if best_bundle is bundle_fused else feat_test
-    best_test_details = details_rfused if best_bundle is bundle_fused else evaluate_predictions(best_test_preds, best_name)[2]
+    best_test_details = details_rfused if best_bundle is bundle_fused else details_rfeat
 
     neg_preds = apply_reranker(neg_e5, best_bundle) if neg_e5 else []
     if neg_preds:
         neg_confs = [float(e.get("confianca", 0.0)) for e in neg_preds]
+        non_greek_confs = [float(e.get("confianca", 0.0)) for e in neg_preds if e.get("lingua_origem_real") != "Ancient Greek"]
         acc_confs = [d["confianca"] for d in best_test_details if d["acertou_lang1"] and d["confianca"] is not None]
+        err_confs = [d["confianca"] for d in best_test_details if (not d["acertou_lang1"]) and d["confianca"] is not None]
         logger.info(
             f"Calibração: Acertos Test mediana={np.median(acc_confs):.3f} | "
-            f"Controles Negativos mediana={np.median(neg_confs):.3f} "
+            f"Erros Test mediana={np.median(err_confs) if err_confs else 0.0:.3f} | "
+            f"Negativos (todos) mediana={np.median(neg_confs):.3f} | "
+            f"Negativos (não-Grego) mediana={np.median(non_greek_confs) if non_greek_confs else 0.0:.3f} "
             f"(% abaixo de conf_high={best_bundle['conf_high']:.3f}: {np.mean(np.array(neg_confs) < best_bundle['conf_high']):.1%})"
         )
 

@@ -79,19 +79,65 @@ class ModelManager:
             self._tokenizer = AutoTokenizer.from_pretrained(
                 model_name,
                 cache_dir=str(MODELS_DIR),
+                local_files_only=True,
             )
         except Exception:
-            tok_json = hf_hub_download(model_name, "tokenizer.json", cache_dir=str(MODELS_DIR))
-            self._tokenizer = PreTrainedTokenizerFast(tokenizer_file=tok_json)
+            try:
+                self._tokenizer = AutoTokenizer.from_pretrained(
+                    model_name,
+                    cache_dir=str(MODELS_DIR),
+                )
+            except Exception:
+                tok_json = hf_hub_download(model_name, "tokenizer.json", cache_dir=str(MODELS_DIR))
+                self._tokenizer = PreTrainedTokenizerFast(tokenizer_file=tok_json)
 
-        dtype = torch.float16 if (self.use_fp16 and self.device == "cuda") else torch.float32
-        self._model = AutoModel.from_pretrained(
-            model_name,
-            cache_dir=str(MODELS_DIR),
-            dtype=dtype,
-        ).to(self.device)
+        use_cuda = (self.device == "cuda") and torch.cuda.is_available()
+        if use_cuda:
+            try:
+                free_bytes, _ = torch.cuda.mem_get_info()
+                if free_bytes < 1.2 * (1024 ** 3):
+                    logger.warning(f"VRAM livre insuficiente ({free_bytes / 1e9:.2f} GB < 1.2 GB). Usando CPU.")
+                    use_cuda = False
+            except Exception:
+                pass
+
+        target_device = "cuda" if use_cuda else "cpu"
+        dtype = torch.float16 if (self.use_fp16 and target_device == "cuda") else torch.float32
+
+        try:
+            model = AutoModel.from_pretrained(
+                model_name,
+                cache_dir=str(MODELS_DIR),
+                dtype=dtype,
+                local_files_only=True,
+            )
+        except Exception:
+            model = AutoModel.from_pretrained(
+                model_name,
+                cache_dir=str(MODELS_DIR),
+                dtype=dtype,
+            )
+
+        try:
+            self._model = model.to(target_device)
+            self.device = target_device
+        except RuntimeError as e:
+            if "out of memory" in str(e).lower() and target_device == "cuda":
+                logger.warning(f"CUDA OOM ao carregar {model_name}; fazendo fallback automático para CPU (FP32).")
+                del model
+                torch.cuda.empty_cache()
+                self.device = "cpu"
+                dtype = torch.float32
+                self._model = AutoModel.from_pretrained(
+                    model_name,
+                    cache_dir=str(MODELS_DIR),
+                    dtype=dtype,
+                    local_files_only=True,
+                ).to("cpu")
+            else:
+                raise
+
         self._model.eval()
-
         self._current_model_name = model_name
         logger.info(f"Modelo carregado: {model_name} (dtype={dtype}, device={self.device})")
         return self._model, self._tokenizer
@@ -239,6 +285,8 @@ def encode_texts_batch(
             missing.append(t)
 
     if missing:
+        # Ordena por comprimento para evitar que um texto longo force padding em todo o lote
+        missing.sort(key=len)
         model, tokenizer = model_manager.get_model_and_tokenizer(model_name)
         iterator = range(0, len(missing), batch_size)
         if len(missing) > batch_size:
