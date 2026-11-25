@@ -56,6 +56,7 @@ from src.semantic_comparison import (
 )
 from src.train_reranker import (
     _imputed_ortho,
+    _plot_training_curve,
     apply_reranker,
     find_target_candidate_index,
     train_reranker_ensemble,
@@ -473,6 +474,7 @@ def run_experiments(
         val_entries,
         seeds=(42, 123, 777),
         use_emb_interaction=False,
+        use_self_attention=False,
         weight_decay=5e-2,
         epochs=epochs,
         save_path=MODELS_DIR / "etymology_reranker_features_only.pt",
@@ -489,38 +491,64 @@ def run_experiments(
         val_entries,
         seeds=(42, 123, 777),
         use_emb_interaction=True,
+        use_self_attention=False,
         weight_decay=5e-2,
         epochs=epochs,
-        save_path=RERANKER_MODEL_PATH,
-        plot_path=FINAL_DIR / "reranker_training_curve.png",
+        save_path=MODELS_DIR / "etymology_reranker_fused.pt",
+        plot_path=None,
     )
     fused_test = apply_reranker(test_entries, bundle_fused)
     s_rfused, pl_rfused, details_rfused = evaluate_predictions(fused_test, "9. Reranker Neural PyTorch (Fused Cross-Modal)")
     ablation_rows.append(s_rfused)
     per_lang_dfs.append(pl_rfused)
 
+    # Método 10: Reranker Neural PyTorch (Self-Attention + Fused Cross-Modal, Ensemble 3 seeds)
+    bundle_attn = train_reranker_ensemble(
+        train_entries,
+        val_entries,
+        seeds=(42, 123, 777),
+        use_emb_interaction=True,
+        use_self_attention=True,
+        weight_decay=5e-2,
+        epochs=epochs,
+        save_path=MODELS_DIR / "etymology_reranker_attn_fused.pt",
+        plot_path=None,
+    )
+    attn_test = apply_reranker(test_entries, bundle_attn)
+    s_rattn, pl_rattn, details_rattn = evaluate_predictions(attn_test, "10. Reranker Neural PyTorch (Self-Attention + Fused)")
+    ablation_rows.append(s_rattn)
+    per_lang_dfs.append(pl_rattn)
+
     # Seleciona melhor modelo neural EXCLUSIVAMENTE pela métrica composta de validação
     # (priorizando Top-1 accuracy e equilíbrio Macro-F1 entre línguas, sem vazamento do Test)
-    vm_feat = bundle_feat["val_metrics"]
-    vm_fused = bundle_fused["val_metrics"]
-    sel_feat = 0.50 * vm_feat["lang_acc1"] + 0.30 * vm_feat["macro_f1"] + 0.20 * vm_feat["mrr"]
-    sel_fused = 0.50 * vm_fused["lang_acc1"] + 0.30 * vm_fused["macro_f1"] + 0.20 * vm_fused["mrr"]
-    logger.info(
-        f"Seleção no split Val: Features-Only score={sel_feat:.4f} (acc1={vm_feat['lang_acc1']:.4f}, f1={vm_feat['macro_f1']:.4f}, mrr={vm_feat['mrr']:.4f}) | "
-        f"Fused score={sel_fused:.4f} (acc1={vm_fused['lang_acc1']:.4f}, f1={vm_fused['macro_f1']:.4f}, mrr={vm_fused['mrr']:.4f})"
-    )
-    best_bundle = bundle_fused if sel_fused >= sel_feat else bundle_feat
-    best_name = "Fused Cross-Modal" if best_bundle is bundle_fused else "Features-Only"
-    if best_bundle is bundle_feat:
-        import torch
-        torch.save({k: v for k, v in best_bundle.items() if k not in ("model", "models")}, RERANKER_MODEL_PATH)
+    candidates_neural = [
+        ("Features-Only", bundle_feat, pl_rfeat, details_rfeat),
+        ("Fused Cross-Modal", bundle_fused, pl_rfused, details_rfused),
+        ("Self-Attention + Fused", bundle_attn, pl_rattn, details_rattn),
+    ]
+    best_name, best_bundle, best_pl, best_test_details = None, None, None, None
+    best_sel_score = -1e9
+    for cname, cbundle, cpl, cdet in candidates_neural:
+        vm = cbundle["val_metrics"]
+        sel_sc = 0.50 * vm["lang_acc1"] + 0.30 * vm["macro_f1"] + 0.20 * vm["mrr"]
+        logger.info(
+            f"Val [{cname}]: score={sel_sc:.4f} "
+            f"(acc1={vm['lang_acc1']:.4f}, f1={vm['macro_f1']:.4f}, mrr={vm['mrr']:.4f})"
+        )
+        if sel_sc > best_sel_score:
+            best_sel_score = sel_sc
+            best_name, best_bundle, best_pl, best_test_details = cname, cbundle, cpl, cdet
+
+    import torch
+    RERANKER_MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({k: v for k, v in best_bundle.items() if k not in ("model", "models")}, RERANKER_MODEL_PATH)
+    _plot_training_curve(best_bundle["history"], FINAL_DIR / "reranker_training_curve.png")
+    logger.info(f"Modelo vencedor salvo em {RERANKER_MODEL_PATH}: {best_name} (val_score={best_sel_score:.4f})")
 
     best_val_preds = apply_reranker(val_entries, best_bundle)
     _, _, val_details = evaluate_predictions(best_val_preds, f"Val ({best_name})")
     val_errors = [d for d in val_details if not d["acertou_lang1"]]
     pd.DataFrame(val_errors).to_csv(EXPERIMENTS_DIR / "error_analysis_val.csv", index=False, encoding="utf-8")
-
-    best_test_details = details_rfused if best_bundle is bundle_fused else details_rfeat
 
     neg_preds = apply_reranker(neg_e5, best_bundle) if neg_e5 else []
     if neg_preds:
@@ -555,10 +583,9 @@ def run_experiments(
     )
 
     print("\n=== TABELA DE ABLATION (HOLDOUT TEST) ===")
-    print(ablation_df[["metodo", "total", "lang_acc_at_1", "lang_acc_at_5", "etymon_recall_at_1", "etymon_recall_at_5", "mrr", "macro_f1"]].to_string(index=False))
+    print(ablation_df[["metodo", "total", "lang_acc_at_1", "lang_acc_at_5", "etymon_recall_at_1", "etymon_recall_at_5", "etymon_pool_oracle", "mrr", "macro_f1"]].to_string(index=False))
 
     print(f"\n=== MÉTRICAS POR LÍNGUA ({best_name}) ===")
-    best_pl = pl_rfused if best_bundle is bundle_fused else pl_rfeat
     print(best_pl.to_string(index=False))
     return ablation_df, best_bundle
 

@@ -607,6 +607,157 @@ class TestUpgradesAndFixes:
         logits = net(sc, em)
         assert logits.shape == (2,)
 
+    def test_alt_of_and_borrowed_from_pt_filtering(self, tmp_path):
+        """Filtro causal descarta reempréstimos do português e redirecionamentos alt_of."""
+        from src.data_collection import extract_unknown_origin_words
+        from src.foreign_dataset_builder import extract_foreign_words_from_file
+
+        en_jsonl = tmp_path / "en.jsonl"
+        en_entries = [
+            {
+                "word": "cachaça",
+                "pos": "noun",
+                "lang": "English",
+                "etymology_templates": [{"name": "bor", "args": {"2": "pt", "3": "cachaça"}}],
+                "sounds": [{"ipa": "kəˈʃɑː.sə"}],
+                "senses": [{"glosses": ["Brazilian liquor"]}],
+            },
+            {
+                "word": "colour",
+                "pos": "noun",
+                "lang": "English",
+                "sounds": [{"ipa": "ˈkʌl.ə"}],
+                "senses": [{"glosses": ["alternative form of color"], "alt_of": [{"word": "color"}]}],
+            },
+            {
+                "word": "shampoo",
+                "pos": "noun",
+                "lang": "English",
+                "etymology_templates": [{"name": "bor", "args": {"2": "hi", "3": "champo"}}],
+                "sounds": [{"ipa": "ʃæmˈpuː"}],
+                "senses": [{"glosses": ["hair soap"]}, {"glosses": ["to wash hair"]}],
+            },
+        ]
+        en_jsonl.write_text("\n".join(json.dumps(e) for e in en_entries), encoding="utf-8")
+        res = extract_foreign_words_from_file(en_jsonl, "English", use_epitran_fallback=False, clean_only=True)
+        assert [r["palavra"] for r in res] == ["shampoo"]
+        assert res[0]["num_senses"] == 2
+
+        pt_jsonl = tmp_path / "pt_alt.jsonl"
+        pt_entries = [
+            {
+                "word": "ni",
+                "pos": "prep",
+                "etymology_text": "Unknown origin.",
+                "sounds": [{"ipa": "ni"}],
+                "senses": [{"glosses": ["alternative form of em"], "alt_of": [{"word": "em"}]}],
+            },
+        ]
+        pt_jsonl.write_text("\n".join(json.dumps(e) for e in pt_entries), encoding="utf-8")
+        pt_res = extract_unknown_origin_words(pt_jsonl, use_epitran_fallback=False, strict_unknown=True)
+        assert pt_res == []
+
+    def test_normalize_etymon_diacritics_and_apostrophes(self):
+        """normalize_etymon deve unificar tremas, tons, crases e alif variantes."""
+        from src.build_benchmark import normalize_etymon
+
+        assert normalize_etymon("ïambus") == "iambus"
+        assert normalize_etymon("Ànàgó") == "anago"
+        assert normalize_etymon("îa'ku") == "iaku"
+        assert normalize_etymon("أَوْج") == normalize_etymon("اوج")
+
+    def test_affricate_normalization_and_gloss_recovery(self):
+        """normalize_ipa unifica africadas e busca estratificada usa índice lexical de glosas."""
+        from src.phonetic_comparison import compute_phonetic_candidates_stratified, normalize_ipa
+
+        assert normalize_ipa("/d͡ʒiˈnaʁ/") == "ʤinaʁ"
+        assert normalize_ipa("/t͡ʃiˈt͡ʃi.kɐ/") == "ʧiʧikɐ"
+
+        pt_df = pd.DataFrame({
+            "palavra": ["gergelim"],
+            "fonetica_ipa": ["ʒeʁ.ʒeˈlĩ"],
+            "definicao": ["sesame plant cultivated for its edible seeds"],
+            "pos": ["noun"],
+        })
+        foreign_rows = [
+            {
+                "palavra": "جُلْجُلَان",
+                "fonetica_ipa": "d͡ʒul.d͡ʒu.laːn",
+                "lingua_origem": "Arabic",
+                "definicao": "sesame seed plant",
+                "pos": "noun",
+                "num_senses": 3,
+            }
+        ]
+        for k in range(35):
+            foreign_rows.append({
+                "palavra": f"falso{k}",
+                "fonetica_ipa": "ʒeɾʒeli",
+                "lingua_origem": "Arabic",
+                "definicao": f"unrelated abstract term {k}",
+                "pos": "noun",
+                "num_senses": 1,
+            })
+        results = compute_phonetic_candidates_stratified(
+            pt_df, pd.DataFrame(foreign_rows), top_k_per_lang=15, coarse_per_lang=20, num_workers=1
+        )
+        cands = [c["palavra_estrangeira"] for c in results[0]["top_k_candidatas"]]
+        assert "جُلْجُلَان" in cands
+
+    def test_reranker_self_attention_and_6d_calibrator(self):
+        """EtymologyRerankerNet com Self-Attention + calibrador 6D deve executar sem erros."""
+        import torch
+        from src.train_reranker import (
+            EtymologyRerankerNet,
+            SCALAR_FEATURE_NAMES,
+            _extract_confidence_vec,
+            _predict_calibrated_conf,
+            build_query_tensors,
+        )
+
+        assert len(SCALAR_FEATURE_NAMES) == 26
+        entry = {
+            "palavra_pt": "cachaça",
+            "definicao_pt": "sugar cane distilled spirit liquor",
+            "candidatas_semanticas": [
+                {
+                    "palavra_estrangeira": "aguardiente",
+                    "lingua_origem": "Spanish",
+                    "distancia_fonetica": 0.30,
+                    "similaridade_definicao": 0.88,
+                    "num_senses_foreign": 4,
+                    "definicao_estrangeira": "distilled alcoholic spirit liquor",
+                    "_emb_pt_def": torch.ones(16) / 4.0,
+                    "_emb_f_def": torch.ones(16) / 4.0,
+                },
+                {
+                    "palavra_estrangeira": "cachaza",
+                    "lingua_origem": "Spanish",
+                    "distancia_fonetica": 0.16,
+                    "similaridade_definicao": 0.78,
+                    "num_senses_foreign": 1,
+                    "definicao_estrangeira": "slowness patience",
+                    "_emb_pt_def": torch.ones(16) / 4.0,
+                    "_emb_f_def": -torch.ones(16) / 4.0,
+                },
+            ],
+        }
+        sc, em = build_query_tensors(entry, include_emb_interaction=True)
+        assert sc.shape == (2, 26)
+        net = EtymologyRerankerNet(
+            num_scalar_features=26,
+            emb_dim=16,
+            use_emb_interaction=True,
+            use_self_attention=True,
+        )
+        logits = net(sc, em)
+        assert logits.shape == (2,)
+
+        vec6 = _extract_confidence_vec(entry, logits, temperature=1.0, dim=6)
+        assert len(vec6) == 6
+        conf = _predict_calibrated_conf(entry, logits, 1.0, [0.5] * 6, 0.0, [0.0] * 6, [1.0] * 6)
+        assert 0.0 < conf < 1.0
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

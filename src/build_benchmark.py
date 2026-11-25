@@ -30,7 +30,7 @@ from config import (
     SKIP_POS,
     TARGET_LANGUAGES,
 )
-from src.data_collection import _extract_definition, _extract_ipa_from_sounds, _is_form_of_entry
+from src.data_collection import _extract_definition, _extract_ipa_from_sounds, _is_form_of_entry, _rule_based_ipa_pt
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,8 @@ _ARABIC_HARAKAT_RE = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed
 def normalize_etymon(text: str) -> str:
     """
     Normaliza étimos para comparação entre template PT e `foreign_words.csv`:
-    remove mácrons latinos, harakat árabes, prefixos '*' e acentos extras em Árabe.
+    remove mácrons latinos, harakat árabes, marcas combinantes (NFKD), prefixos '*'
+    e apóstrofos/crases.
     """
     if not isinstance(text, str):
         return ""
@@ -80,7 +81,10 @@ def normalize_etymon(text: str) -> str:
     s = _ARABIC_HARAKAT_RE.sub("", s)
     # Normaliza alif variantes em Árabe
     s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ٱ", "ا")
-    # Remove apenas combining diacritics de comprimento/tom preservando cedilha/til se desejar match exato
+    # Remove marcas combinantes (tremas/tons/diacríticos) preservando consistência
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = re.sub(r"['’`]", "", s)
     return s.lower().strip()
 
 
@@ -105,6 +109,9 @@ def build_benchmark_datasets(
     max_per_lang: int = 120,
     max_negatives: int = 60,
     seed: int = 42,
+    train_frac: float = 0.6,
+    val_frac: float = 0.2,
+    test_frac: float = 0.2,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Constrói benchmark estratificado de origem conhecida (train/val/test)
@@ -138,6 +145,8 @@ def build_benchmark_datasets(
                 continue
 
             ipa = _extract_ipa_from_sounds(entry.get("sounds", []))
+            if not ipa:
+                ipa = _rule_based_ipa_pt(word)
             if not ipa:
                 continue
 
@@ -229,9 +238,14 @@ def build_benchmark_datasets(
         elif n == 4:
             splits = ["train", "train", "val", "test"]
         else:
-            n_test = max(1, round(0.20 * n))
-            n_val = max(1, round(0.20 * n))
+            total_frac = max(train_frac + val_frac + test_frac, 1e-6)
+            n_test = max(1, round((test_frac / total_frac) * n))
+            n_val = max(1, round((val_frac / total_frac) * n))
             n_train = n - n_val - n_test
+            if n_train < 1:
+                n_train = 1
+                n_test = max(1, (n - 1) // 2)
+                n_val = max(1, n - n_train - n_test)
             splits = ["train"] * n_train + ["val"] * n_val + ["test"] * n_test
 
         for row, sp in zip(chosen, splits):
@@ -252,7 +266,25 @@ def build_benchmark_datasets(
 
 
 def main():
-    bench_df, neg_df = build_benchmark_datasets()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Constrói benchmark estratificado de origem conhecida")
+    parser.add_argument("--max-per-lang", type=int, default=120)
+    parser.add_argument("--max-negatives", type=int, default=60)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--train-frac", type=float, default=0.6)
+    parser.add_argument("--val-frac", type=float, default=0.2)
+    parser.add_argument("--test-frac", type=float, default=0.2)
+    args = parser.parse_args()
+
+    bench_df, neg_df = build_benchmark_datasets(
+        max_per_lang=args.max_per_lang,
+        max_negatives=args.max_negatives,
+        seed=args.seed,
+        train_frac=args.train_frac,
+        val_frac=args.val_frac,
+        test_frac=args.test_frac,
+    )
     print(f"\n=== Benchmark construído: {len(bench_df)} palavras ===")
     print(bench_df.groupby(["lingua_origem_real", "split"]).size().unstack(fill_value=0).to_string())
     print("\nCobertura etimo_no_dataset por língua:")

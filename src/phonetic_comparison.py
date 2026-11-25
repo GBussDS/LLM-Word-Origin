@@ -10,6 +10,9 @@ Combina dois estágios para máxima velocidade e revocação sem viés de língu
 """
 
 import sentencepiece  # noqa: F401  # Deve vir antes de torch/pandas no Windows
+from array import array
+from collections import Counter
+import gc
 import json
 import logging
 import os
@@ -73,12 +76,38 @@ _SPECIAL_LATIN = str.maketrans({
 
 
 def normalize_ipa(ipa: str) -> str:
-    """Remove delimitadores, marcas de sílaba/acento, alongamento e parênteses."""
+    """Remove delimitadores, marcas de sílaba/acento, alongamento e unifica africadas."""
     if not isinstance(ipa, str):
         return ""
-    cleaned = _IPA_STRIP_RE.sub("", ipa.strip())
-    # Remove diacrítico de nasalização combinante apenas para contagem estável no esqueleto
-    return cleaned
+    s = ipa.strip()
+    s = s.replace("d͡ʒ", "ʤ").replace("dʒ", "ʤ")
+    s = s.replace("t͡ʃ", "ʧ").replace("tʃ", "ʧ")
+    return _IPA_STRIP_RE.sub("", s)
+
+
+_GLOSS_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "into", "onto", "over", "under",
+    "also", "used", "type", "kind", "form", "very", "more", "most", "some", "such", "only",
+    "having", "being", "make", "made", "one", "two", "three", "person", "thing", "something",
+    "someone", "especially", "chiefly", "usually", "often", "relating", "pertaining", "called",
+    "brazil", "portugal", "informal", "colloquial", "slang", "obsolete", "archaic", "dated",
+    "rare", "transitive", "intransitive", "reflexive", "pronominal", "uncountable", "countable",
+    "plural", "singular", "figurative", "figuratively", "literal", "literally", "derogatory",
+    "humorous", "regional", "nonstandard", "alternative", "synonym", "ellipsis", "diminutive",
+    "augmentative", "feminine", "masculine", "latin", "america", "spain", "france", "england",
+    "italy", "germany", "netherlands", "arabic", "spanish", "french", "italian", "portuguese",
+    "german", "dutch", "english", "tupi", "yoruba", "ewe", "any", "all", "are", "was", "were",
+    "has", "had", "have", "can", "may", "not", "but", "out", "off", "who", "whom", "whose",
+    "which", "when", "where", "how", "like", "than", "then", "there", "their", "them", "they",
+    "its", "his", "her", "other", "small", "large", "great", "little", "way", "part", "made",
+})
+
+
+def _gloss_tokens(text: str) -> set[str]:
+    """Extrai tokens lexicais informativos em inglês (comprimento >= 3, sem stopwords)."""
+    if not isinstance(text, str) or not text:
+        return set()
+    return {t for t in re.findall(r"[a-z]{3,}", text.lower()) if t not in _GLOSS_STOPWORDS}
 
 
 def fold_ascii(text: str) -> str:
@@ -327,6 +356,8 @@ def _strat_worker_task(item):
     clean_pt_no_al = clean_pt[2:] if (len(clean_pt) >= 5 and clean_pt.startswith(("al", "aw", "aʁ", "as", "az"))) else ""
     skel_no_al = ipa_to_skeleton(clean_pt_no_al) if clean_pt_no_al else ""
     cons_no_al = ipa_consonants_only(clean_pt_no_al) if clean_pt_no_al else ""
+    pt_toks = _gloss_tokens(item.get("definicao_pt", ""))
+    n_pt_toks = len(pt_toks)
     top_k_per_lang, coarse_per_lang = _STRAT_PARAMS
 
     if not clean_pt:
@@ -344,43 +375,47 @@ def _strat_worker_task(item):
     all_candidates = []
 
     half_coarse = max(top_k_per_lang * 2, coarse_per_lang // 2)
+    gloss_quota = min(60, max(20, coarse_per_lang // 4))
 
     for lang, bucket in _STRAT_DATA.items():
-        words = bucket["palavra"]
-        raw_ipas = bucket["raw_ipa"]
         clean_ipas = bucket["clean_ipa"]
         skels = bucket["skel"]
         conss = bucket["cons"]
         asciis = bucket["ascii"]
         stems = bucket["stem"]
-        defs = bucket["definicao"]
-        poss = bucket["pos"]
+        gloss_len_b = bucket["gloss_len"]
+        tok_to_idx = bucket["tok_to_idx"]
 
         is_arabic = (lang == "Arabic")
         phon_scored = []
         ortho_scored = []
+        coarse_phon_map = {}
 
-        # Estágio 2a: Poda multi-visão ultra-rápida (fonética IPA+esqueleto+consoantes E ortográfica/stem)
+        def _coarse_phon(idx: int) -> float:
+            fc = clean_ipas[idx]
+            f_len = len(fc)
+            f_sk = skels[idx]
+            f_cn = conss[idx]
+            ed_i = editdistance.eval(clean_pt, fc) / max(pt_len, f_len, 1)
+            ed_s = editdistance.eval(skel_pt, f_sk) / max(len(skel_pt), len(f_sk), 1)
+            ed_c = editdistance.eval(cons_pt, f_cn) / max(len(cons_pt), len(f_cn), 1)
+            ps = 0.55 * ed_i + 0.25 * ed_s + 0.20 * ed_c
+            if is_arabic and pt_al_len > 0:
+                ed_ia = editdistance.eval(clean_pt_no_al, fc) / max(pt_al_len, f_len, 1)
+                ed_sa = editdistance.eval(skel_no_al, f_sk) / max(len(skel_no_al), len(f_sk), 1)
+                ed_ca = editdistance.eval(cons_no_al, f_cn) / max(len(cons_no_al), len(f_cn), 1)
+                psa = 0.55 * ed_ia + 0.25 * ed_sa + 0.20 * ed_ca
+                if psa < ps:
+                    ps = psa
+            return ps
+
+        # Estágio 2a: Poda multi-visão (fonética IPA+esqueleto+consoantes E ortográfica/stem)
         for idx, f_clean in enumerate(clean_ipas):
             f_len = len(f_clean)
-            f_skel = skels[idx]
-            f_cons = conss[idx]
-
-            # Visão fonética (inclui teste sem prefixo 'al-' para Árabe)
             ok_len = abs(f_len - pt_len) <= max_diff or (is_arabic and pt_al_len > 0 and abs(f_len - pt_al_len) <= max_diff)
             if ok_len:
-                ed_ipa = editdistance.eval(clean_pt, f_clean) / max(pt_len, f_len, 1)
-                ed_skel = editdistance.eval(skel_pt, f_skel) / max(len(skel_pt), len(f_skel), 1)
-                ed_cons = editdistance.eval(cons_pt, f_cons) / max(len(cons_pt), len(f_cons), 1)
-                p_score = 0.55 * ed_ipa + 0.25 * ed_skel + 0.20 * ed_cons
-
-                if is_arabic and pt_al_len > 0:
-                    ed_ipa_a = editdistance.eval(clean_pt_no_al, f_clean) / max(pt_al_len, f_len, 1)
-                    ed_skel_a = editdistance.eval(skel_no_al, f_skel) / max(len(skel_no_al), len(f_skel), 1)
-                    ed_cons_a = editdistance.eval(cons_no_al, f_cons) / max(len(cons_no_al), len(f_cons), 1)
-                    p_score_a = 0.55 * ed_ipa_a + 0.25 * ed_skel_a + 0.20 * ed_cons_a
-                    if p_score_a < p_score:
-                        p_score = p_score_a
+                p_score = _coarse_phon(idx)
+                coarse_phon_map[idx] = p_score
                 phon_scored.append((p_score, idx))
 
             # Visão ortográfica/radical (para línguas de escrita latina)
@@ -392,28 +427,56 @@ def _strat_worker_task(item):
                     ed_stm = editdistance.eval(stem_pt, f_stem) / max(pt_stem_len, len(f_stem), 1)
                     ortho_scored.append((0.55 * ed_asc + 0.45 * ed_stm, idx))
 
+        # 3ª Visão: índice invertido compacto de sobreposição lexical em glosas
+        gloss_info = {}
+        gloss_scored = []
+        if pt_toks and tok_to_idx:
+            hit_counts = Counter()
+            for tok in pt_toks:
+                postings = tok_to_idx.get(tok)
+                if postings:
+                    for idx in postings:
+                        hit_counts[idx] += 1
+            for idx, inter in hit_counts.items():
+                union_sz = n_pt_toks + int(gloss_len_b[idx]) - inter
+                jacc = inter / max(union_sz, 1)
+                ps = coarse_phon_map.get(idx)
+                if ps is None:
+                    ps = _coarse_phon(idx)
+                    coarse_phon_map[idx] = ps
+                g_score = 0.50 * ps + 0.50 * (1.0 - jacc)
+                gloss_info[idx] = (jacc, inter)
+                gloss_scored.append((g_score, idx))
+
         if len(phon_scored) < top_k_per_lang:
-            phon_scored = [
-                (
-                    0.65 * (editdistance.eval(clean_pt, fc) / max(pt_len, len(fc), 1))
-                    + 0.35 * (editdistance.eval(skel_pt, skels[i]) / max(len(skel_pt), len(skels[i]), 1)),
-                    i,
-                )
-                for i, fc in enumerate(clean_ipas)
-            ]
+            phon_scored = []
+            for i in range(len(clean_ipas)):
+                ps = _coarse_phon(i)
+                coarse_phon_map[i] = ps
+                phon_scored.append((ps, i))
 
         phon_scored.sort(key=lambda x: x[0])
+        seen_idx = set()
+        shortlist_indices = []
         if is_arabic or not ortho_scored:
-            shortlist_indices = [idx for _, idx in phon_scored[: min(coarse_per_lang, 220)]]
+            for _, idx in phon_scored[:coarse_per_lang]:
+                if idx not in seen_idx:
+                    seen_idx.add(idx)
+                    shortlist_indices.append(idx)
         else:
             ortho_scored.sort(key=lambda x: x[0])
-            seen_idx = set()
-            shortlist_indices = []
             for _, idx in phon_scored[:half_coarse]:
                 if idx not in seen_idx:
                     seen_idx.add(idx)
                     shortlist_indices.append(idx)
             for _, idx in ortho_scored[:half_coarse]:
+                if idx not in seen_idx:
+                    seen_idx.add(idx)
+                    shortlist_indices.append(idx)
+
+        if gloss_scored:
+            gloss_scored.sort(key=lambda x: x[0])
+            for _, idx in gloss_scored[:gloss_quota]:
                 if idx not in seen_idx:
                     seen_idx.add(idx)
                     shortlist_indices.append(idx)
@@ -426,38 +489,54 @@ def _strat_worker_task(item):
             dist_raw = _STRAT_COMP.feature_edit_distance(clean_pt, f_clean)
             dist_prefix = _STRAT_COMP.prefix_distance_norm(clean_pt, f_clean, max_chars=4)
 
+            active_pt_clean = clean_pt
+            active_skel = skel_pt
+            active_cons = cons_pt
+            active_len = pt_len
+
             if is_arabic and clean_pt_no_al:
                 d_no_al = _STRAT_COMP.feature_edit_distance_norm(clean_pt_no_al, f_clean)
                 if d_no_al < dist_norm:
                     dist_norm = d_no_al
-                    dist_raw = min(dist_raw, _STRAT_COMP.feature_edit_distance(clean_pt_no_al, f_clean))
-                    dist_prefix = min(dist_prefix, _STRAT_COMP.prefix_distance_norm(clean_pt_no_al, f_clean, max_chars=4))
+                    dist_raw = _STRAT_COMP.feature_edit_distance(clean_pt_no_al, f_clean)
+                    dist_prefix = _STRAT_COMP.prefix_distance_norm(clean_pt_no_al, f_clean, max_chars=4)
+                    active_pt_clean = clean_pt_no_al
+                    active_skel = skel_no_al
+                    active_cons = cons_no_al
+                    active_len = pt_al_len
 
             f_skel = skels[idx]
-            dist_dolgo = editdistance.eval(skel_pt, f_skel) / max(len(skel_pt), len(f_skel), 1)
+            dist_dolgo = editdistance.eval(active_skel, f_skel) / max(len(active_skel), len(f_skel), 1)
             f_cons = conss[idx]
-            dist_cons = editdistance.eval(cons_pt, f_cons) / max(len(cons_pt), len(f_cons), 1)
+            dist_cons = editdistance.eval(active_cons, f_cons) / max(len(active_cons), len(f_cons), 1)
 
             f_ascii = asciis[idx]
             f_stem = stems[idx]
             if ascii_pt and f_ascii:
                 dist_ortho = editdistance.eval(ascii_pt, f_ascii) / max(pt_ascii_len, len(f_ascii), 1)
                 dist_ortho_stem = editdistance.eval(stem_pt, f_stem) / max(pt_stem_len, len(f_stem), 1)
+                eff_stem = dist_ortho_stem
             else:
                 dist_ortho = 1.0
                 dist_ortho_stem = 1.0
+                eff_stem = 0.5 * dist_norm + 0.5 * dist_cons
 
-            len_ratio = min(pt_len, len(f_clean)) / max(pt_len, len(f_clean), 1)
-            hybrid_rank = 0.45 * dist_norm + 0.35 * dist_ortho_stem + 0.20 * dist_cons
+            len_ratio = min(active_len, len(f_clean)) / max(active_len, len(f_clean), 1)
+            hybrid_rank = 0.45 * dist_norm + 0.35 * eff_stem + 0.20 * dist_cons
+            coarse_rank_val = coarse_phon_map.get(idx)
+            if coarse_rank_val is None:
+                coarse_rank_val = _coarse_phon(idx)
+
+            jacc, overlap_cnt = gloss_info.get(idx, (0.0, 0))
+            gloss_rank_val = (0.45 * dist_norm + 0.55 * (1.0 - jacc)) if overlap_cnt > 0 else (10.0 + dist_norm)
 
             lang_candidates.append({
                 "_idx": idx,
+                "_pt_cmp": active_pt_clean,
                 "_hybrid": hybrid_rank,
-                "palavra_estrangeira": words[idx],
-                "fonetica_estrangeira": raw_ipas[idx],
+                "_coarse": coarse_rank_val,
+                "_gloss": gloss_rank_val,
                 "lingua_origem": lang,
-                "definicao_estrangeira": defs[idx],
-                "pos_estrangeira": poss[idx],
                 "distancia_fonetica": round(dist_norm, 4),
                 "distancia_fonetica_raw": round(dist_raw, 4) if dist_raw != float("inf") else 999.0,
                 "distancia_prefixo": round(dist_prefix, 4),
@@ -466,34 +545,52 @@ def _strat_worker_task(item):
                 "distancia_ortografica": round(dist_ortho, 4),
                 "distancia_ortografica_stem": round(dist_ortho_stem, 4),
                 "len_ratio": round(len_ratio, 4),
+                "gloss_jaccard": round(jacc, 4),
+                "gloss_overlap_cnt": int(overlap_cnt),
             })
 
-        # Seleciona união diversa: melhores puramente fonéticos + melhores híbridos fonético/radical
+        # União diversa em 4 visões: PanPhon (40%) + Híbrido (30%) + Coarse 2a (10%) + Glosa Lexical (20%)
         by_phon = sorted(lang_candidates, key=lambda c: (c["distancia_fonetica"], c["distancia_prefixo"]))
         by_hyb = sorted(lang_candidates, key=lambda c: (c["_hybrid"], c["distancia_fonetica"]))
+        by_coarse = sorted(lang_candidates, key=lambda c: (c["_coarse"], c["distancia_fonetica"]))
+        by_gloss = sorted(lang_candidates, key=lambda c: (c["_gloss"], c["distancia_fonetica"]))
 
-        n_phon_quota = max(1, (top_k_per_lang * 3) // 5)
+        q_phon = max(1, round(0.40 * top_k_per_lang))
+        q_hyb = max(1, round(0.30 * top_k_per_lang))
+        q_coarse = max(1, round(0.10 * top_k_per_lang))
+        q_gloss = max(1, top_k_per_lang - q_phon - q_hyb - q_coarse)
+
         chosen_lang = []
         seen_words = set()
-        for cand in by_phon[:n_phon_quota]:
-            k_id = cand["_idx"]
-            if k_id not in seen_words:
-                seen_words.add(k_id)
-                chosen_lang.append(cand)
-        for cand in by_hyb:
-            if len(chosen_lang) >= top_k_per_lang:
-                break
-            k_id = cand["_idx"]
-            if k_id not in seen_words:
-                seen_words.add(k_id)
-                chosen_lang.append(cand)
+
+        def _take(src_list, max_new):
+            taken = 0
+            for cand in src_list:
+                if len(chosen_lang) >= top_k_per_lang or taken >= max_new:
+                    break
+                k_id = cand["_idx"]
+                if k_id not in seen_words:
+                    seen_words.add(k_id)
+                    chosen_lang.append(cand)
+                    taken += 1
+
+        _take(by_phon, q_phon)
+        _take(by_hyb, q_hyb)
+        _take(by_coarse, q_coarse)
+        _take([c for c in by_gloss if c["gloss_overlap_cnt"] > 0], q_gloss)
+        _take(by_hyb, top_k_per_lang)
+        _take(by_phon, top_k_per_lang)
 
         # Calcula distância ponderada PanPhon apenas nos <= top_k_per_lang selecionados
         for cand in chosen_lang:
             f_clean = clean_ipas[cand["_idx"]]
-            cand["distancia_fonetica_weighted"] = round(_STRAT_COMP.weighted_feature_edit_distance_norm(clean_pt, f_clean), 4)
-            cand.pop("_idx", None)
+            cand["distancia_fonetica_weighted"] = round(
+                _STRAT_COMP.weighted_feature_edit_distance_norm(cand["_pt_cmp"], f_clean), 4
+            )
+            cand.pop("_pt_cmp", None)
             cand.pop("_hybrid", None)
+            cand.pop("_coarse", None)
+            cand.pop("_gloss", None)
 
         all_candidates.extend(chosen_lang)
 
@@ -514,8 +611,8 @@ def compute_phonetic_candidates_stratified(
 ) -> list[dict]:
     """
     Para cada palavra PT, seleciona as Top-K candidatas fonéticas POR LÍNGUA
-    (2 estágios: poda rápida Dolgopolsky/IPA + PanPhon exato 26-dim), preservando
-    definição e POS para a etapa semântica / reranker.
+    (2 estágios: poda multi-visão Dolgopolsky/IPA/stem/glosa + PanPhon exato 26-dim),
+    preservando definição, POS e número de sentidos no processo pai (baixo uso de RAM).
     """
     fw = foreign_words.copy()
     fw["fonetica_ipa"] = fw["fonetica_ipa"].fillna("").astype(str)
@@ -532,23 +629,55 @@ def compute_phonetic_candidates_stratified(
     else:
         fw["pos"] = fw["pos"].fillna("").astype(str)
 
-    logger.info(f"Pré-indexando {len(fw)} palavras estrangeiras com IPA normalizado por língua...")
-    lang_buckets = {}
+    if "num_senses" not in fw.columns:
+        fw["num_senses"] = 1
+    else:
+        fw["num_senses"] = pd.to_numeric(fw["num_senses"], errors="coerce").fillna(1).astype(int)
+
+    logger.info(f"Pré-indexando {len(fw)} palavras estrangeiras (modo compacto) e índice de glosas...")
+    worker_buckets = {}
+    meta_buckets = {}
     for lang, grp in fw.groupby("lingua_origem"):
         clean_list = grp["clean_ipa"].tolist()
         word_list = grp["palavra"].astype(str).tolist()
         ascii_list = [fold_ascii(w) for w in word_list]
-        lang_buckets[lang] = {
+        def_list = grp["definicao"].tolist()
+        gloss_toks_list = [_gloss_tokens(d) for d in def_list]
+
+        tok_counts: dict[str, int] = {}
+        for toks in gloss_toks_list:
+            for t in toks:
+                tok_counts[t] = tok_counts.get(t, 0) + 1
+        max_df = max(250, int(0.03 * len(gloss_toks_list)))
+        tok_to_idx_raw: dict[str, list[int]] = {}
+        for i, toks in enumerate(gloss_toks_list):
+            for t in toks:
+                if tok_counts[t] <= max_df:
+                    tok_to_idx_raw.setdefault(t, []).append(i)
+
+        tok_to_idx = {t: array("I", idxs) for t, idxs in tok_to_idx_raw.items()}
+        gloss_len = array("H", (min(len(t), 65535) for t in gloss_toks_list))
+        del gloss_toks_list, tok_to_idx_raw, tok_counts
+
+        meta_buckets[lang] = {
             "palavra": word_list,
             "raw_ipa": grp["fonetica_ipa"].tolist(),
+            "definicao": def_list,
+            "pos": grp["pos"].tolist(),
+            "num_senses": grp["num_senses"].tolist(),
+        }
+        worker_buckets[lang] = {
             "clean_ipa": clean_list,
             "skel": [ipa_to_skeleton(c) for c in clean_list],
             "cons": [ipa_consonants_only(c) for c in clean_list],
             "ascii": ascii_list,
             "stem": [strip_common_suffix(a) for a in ascii_list],
-            "definicao": grp["definicao"].tolist(),
-            "pos": grp["pos"].tolist(),
+            "gloss_len": gloss_len,
+            "tok_to_idx": tok_to_idx,
         }
+
+    del fw
+    gc.collect()
 
     tasks = []
     for _, row in pt_words.iterrows():
@@ -563,19 +692,41 @@ def compute_phonetic_candidates_stratified(
                 task[extra] = row[extra] if isinstance(row[extra], bool) else str(row[extra]).strip()
         tasks.append(task)
 
-    workers = num_workers or min(os.cpu_count() or 4, 4)
+    workers = num_workers if num_workers is not None else (1 if len(tasks) <= 20 else min(os.cpu_count() or 2, 2))
     logger.info(
         f"Executando comparação fonética estratificada ({len(tasks)} palavras PT × "
-        f"{len(lang_buckets)} línguas, top_k_per_lang={top_k_per_lang}, coarse={coarse_per_lang}) "
-        f"com {workers} workers..."
+        f"{len(worker_buckets)} línguas, top_k_per_lang={top_k_per_lang}, coarse={coarse_per_lang}) "
+        f"com {workers} worker(s)..."
     )
 
-    with Pool(
-        processes=workers,
-        initializer=_init_strat_worker,
-        initargs=(lang_buckets, top_k_per_lang, coarse_per_lang),
-    ) as pool:
-        results = list(tqdm(pool.imap(_strat_worker_task, tasks, chunksize=4), total=len(tasks), desc="Fonética Estratificada"))
+    if workers <= 1:
+        _init_strat_worker(worker_buckets, top_k_per_lang, coarse_per_lang)
+        results = [_strat_worker_task(t) for t in tqdm(tasks, desc="Fonética Estratificada")]
+    else:
+        with Pool(
+            processes=workers,
+            initializer=_init_strat_worker,
+            initargs=(worker_buckets, top_k_per_lang, coarse_per_lang),
+        ) as pool:
+            results = list(
+                tqdm(
+                    pool.imap(_strat_worker_task, tasks, chunksize=8),
+                    total=len(tasks),
+                    desc="Fonética Estratificada",
+                )
+            )
+
+    # Hidrata metadados pesados apenas no processo pai
+    for r in results:
+        for cand in r.get("top_k_candidatas", []):
+            lang = cand["lingua_origem"]
+            idx = cand.pop("_idx")
+            mb = meta_buckets[lang]
+            cand["palavra_estrangeira"] = mb["palavra"][idx]
+            cand["fonetica_estrangeira"] = mb["raw_ipa"][idx]
+            cand["definicao_estrangeira"] = mb["definicao"][idx]
+            cand["pos_estrangeira"] = mb["pos"][idx]
+            cand["num_senses_foreign"] = int(mb["num_senses"][idx])
 
     logger.info(f"Comparação fonética estratificada concluída ({len(results)} palavras).")
     return results

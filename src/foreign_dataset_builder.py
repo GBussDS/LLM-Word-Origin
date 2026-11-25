@@ -159,11 +159,46 @@ def _extract_definition(senses: list[dict], max_glosses: int = 3) -> str:
     return "; ".join(glosses)
 
 
+_PT_BORROWING_TEMPLATES = {"bor", "lbor", "ubor", "slbor", "der", "inh"}
+_PT_BORROWING_PREFIXES = (
+    "borrowed from portuguese",
+    "from portuguese",
+    "unadapted borrowing from portuguese",
+    "learned borrowing from portuguese",
+)
+
+
 def _is_form_of_entry(senses: list[dict]) -> bool:
-    """Retorna True se todos os senses são apenas flexões/variantes de outro lema."""
+    """Retorna True se todos os senses são apenas flexões/variantes ou redirecionamentos (form_of / alt_of)."""
     if not senses:
         return True
-    return all(("form_of" in s or "form-of" in s.get("tags", [])) for s in senses)
+    return all(
+        (
+            "form_of" in s
+            or "form-of" in s.get("tags", [])
+            or "alt_of" in s
+            or "alt-of" in s.get("tags", [])
+        )
+        for s in senses
+    )
+
+
+def _is_borrowed_from_portuguese(entry: dict) -> bool:
+    """
+    Filtro causal: identifica verbetes estrangeiros cuja origem imediata registrada
+    no Kaikki/Wiktionary é um empréstimo DO português (evita loops circulares de direção).
+    """
+    tpls = entry.get("etymology_templates") or []
+    if tpls:
+        t0 = tpls[0]
+        if (
+            t0.get("name") in _PT_BORROWING_TEMPLATES
+            and str((t0.get("args") or {}).get("2", "")).strip().lower() == "pt"
+        ):
+            return True
+
+    etym_text = str(entry.get("etymology_text", "") or "").strip().lower()
+    return etym_text.startswith(_PT_BORROWING_PREFIXES)
 
 
 @lru_cache(maxsize=16)
@@ -286,8 +321,8 @@ def iter_foreign_words_from_file(
     - Deduplica por palavra priorizando entradas que possuem IPA nativo do Kaikki.
     """
     # Guarda apenas tupla compacta por palavra durante a varredura da língua
-    # word -> (ipa, definicao, pos, ipa_source)
-    best_by_word: dict[str, tuple[str, str, str, str]] = {}
+    # word -> (ipa, definicao, pos, ipa_source, num_senses)
+    best_by_word: dict[str, tuple[str, str, str, str, int]] = {}
     order: list[str] = []
 
     logger.info(f"[{language}] Processando {jsonl_path.name} (clean_only={clean_only}) ...")
@@ -319,11 +354,14 @@ def iter_foreign_words_from_file(
                     continue
                 if _is_form_of_entry(senses):
                     continue
+                if _is_borrowed_from_portuguese(entry):
+                    continue
 
             definicao = _extract_definition(senses)
             if clean_only and not definicao:
                 continue
 
+            num_senses = max(1, len(senses))
             ipa = _extract_ipa_from_sounds(entry.get("sounds", []))
             ipa_source = "kaikki" if ipa else ""
 
@@ -340,15 +378,18 @@ def iter_foreign_words_from_file(
                     ipa_source = "rule_g2p"
 
             if word not in best_by_word:
-                best_by_word[word] = (ipa, definicao, pos, ipa_source)
+                best_by_word[word] = (ipa, definicao, pos, ipa_source, num_senses)
                 order.append(word)
             else:
-                prev_ipa, prev_def, prev_pos, prev_src = best_by_word[word]
+                prev_ipa, prev_def, prev_pos, prev_src, prev_senses = best_by_word[word]
+                merged_senses = max(prev_senses, num_senses)
                 if _ipa_priority(ipa_source) > _ipa_priority(prev_src):
-                    best_by_word[word] = (ipa, definicao or prev_def, pos or prev_pos, ipa_source)
+                    best_by_word[word] = (ipa, definicao or prev_def, pos or prev_pos, ipa_source, merged_senses)
+                else:
+                    best_by_word[word] = (prev_ipa, prev_def, prev_pos, prev_src, merged_senses)
 
     for word in order:
-        ipa, definicao, pos, ipa_source = best_by_word[word]
+        ipa, definicao, pos, ipa_source, num_senses = best_by_word[word]
         yield {
             "palavra": word,
             "fonetica_ipa": ipa,
@@ -356,6 +397,7 @@ def iter_foreign_words_from_file(
             "definicao": definicao,
             "pos": pos,
             "ipa_source": ipa_source,
+            "num_senses": num_senses,
         }
 
     logger.info(f"[{language}] {len(order)} palavras extraídas.")
@@ -385,7 +427,7 @@ def extract_foreign_words_from_global_dump(
     clean_only: bool = True,
 ) -> list[dict]:
     """Extrai palavras limpas de todas as línguas-alvo do dump JSONL global."""
-    best_by_key: dict[tuple[str, str], tuple[str, str, str, str]] = {}
+    best_by_key: dict[tuple[str, str], tuple[str, str, str, str, int]] = {}
     order: list[tuple[str, str]] = []
     lang_counts = {lang: 0 for lang in target_languages}
 
@@ -419,11 +461,14 @@ def extract_foreign_words_from_global_dump(
                     continue
                 if _is_form_of_entry(senses):
                     continue
+                if _is_borrowed_from_portuguese(entry):
+                    continue
 
             definicao = _extract_definition(senses)
             if clean_only and not definicao:
                 continue
 
+            num_senses = max(1, len(senses))
             ipa = _extract_ipa_from_sounds(entry.get("sounds", []))
             ipa_source = "kaikki" if ipa else ""
             if not ipa and use_epitran_fallback:
@@ -439,17 +484,20 @@ def extract_foreign_words_from_global_dump(
 
             key = (word, lang)
             if key not in best_by_key:
-                best_by_key[key] = (ipa, definicao, pos, ipa_source)
+                best_by_key[key] = (ipa, definicao, pos, ipa_source, num_senses)
                 order.append(key)
                 lang_counts[lang] += 1
             else:
-                prev_ipa, prev_def, prev_pos, prev_src = best_by_key[key]
+                prev_ipa, prev_def, prev_pos, prev_src, prev_senses = best_by_key[key]
+                merged_senses = max(prev_senses, num_senses)
                 if _ipa_priority(ipa_source) > _ipa_priority(prev_src):
-                    best_by_key[key] = (ipa, definicao or prev_def, pos or prev_pos, ipa_source)
+                    best_by_key[key] = (ipa, definicao or prev_def, pos or prev_pos, ipa_source, merged_senses)
+                else:
+                    best_by_key[key] = (prev_ipa, prev_def, prev_pos, prev_src, merged_senses)
 
     results = []
     for word, lang in order:
-        ipa, definicao, pos, ipa_source = best_by_key[(word, lang)]
+        ipa, definicao, pos, ipa_source, num_senses = best_by_key[(word, lang)]
         results.append({
             "palavra": word,
             "fonetica_ipa": ipa,
@@ -457,6 +505,7 @@ def extract_foreign_words_from_global_dump(
             "definicao": definicao,
             "pos": pos,
             "ipa_source": ipa_source,
+            "num_senses": num_senses,
         })
 
     logger.info("Palavras extraídas por língua:")
@@ -480,7 +529,7 @@ def save_foreign_words_csv(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     fieldnames = ["palavra", "fonetica_ipa", "lingua_origem"]
-    for opt_col in ("definicao", "pos", "ipa_source"):
+    for opt_col in ("definicao", "pos", "ipa_source", "num_senses"):
         if any(opt_col in w for w in words):
             fieldnames.append(opt_col)
 
@@ -521,7 +570,7 @@ def main():
     clean_only = not args.include_forms
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = ["palavra", "fonetica_ipa", "lingua_origem", "definicao", "pos", "ipa_source"]
+    fieldnames = ["palavra", "fonetica_ipa", "lingua_origem", "definicao", "pos", "ipa_source", "num_senses"]
     total = 0
 
     with open(output_path, "w", newline="", encoding="utf-8") as csv_file:

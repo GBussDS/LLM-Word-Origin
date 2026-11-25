@@ -275,6 +275,8 @@ PHONETIC_BATCH_SIZE = 1000  # Comparações fonéticas são CPU-bound
 PHONETIC_TOP_K = 10
 PHONETIC_TOP_K_PER_LANG = 25
 PHONETIC_COARSE_PER_LANG = 220
+PHONETIC_TOP_K_PER_LANG = 30
+PHONETIC_COARSE_PER_LANG = 260
 
 # =============================================================================
 # Score Combinado (desativado por padrão)

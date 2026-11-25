@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import DEVICE, FINAL_DIR, RERANKER_MODEL_PATH
 from src.build_benchmark import normalize_etymon
 from src.phonetic_comparison import fold_ascii
+from src.phonetic_comparison import _gloss_tokens, fold_ascii
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,10 @@ SCALAR_FEATURE_NAMES = [
     "pos_match",
     "is_exact_homograph",
     "is_boilerplate_def",
+    "gloss_jaccard",
+    "log_num_senses_foreign",
+    "sim_def_gap_top5",
+    "dist_panphon_gap_top5",
 ]
 
 _BOILERPLATE_PREFIXES = (
@@ -83,7 +88,9 @@ class EtymologyRerankerNet(nn.Module):
     """
     Rede neural Listwise para re-ranqueamento etimológico cross-modal.
 
-    - Ramo A (Tabular Linguístico, dim=22): MLP residual/regularizada produzindo `scalar_logit`.
+    - Ramo A (Tabular Linguístico, dim=26): MLP regularizado ou codificador com
+      Cross-Candidate Self-Attention (`use_self_attention=True`) permitindo que as
+      candidatas da consulta comparem suas evidências mutuamente antes do score.
     - Ramo B (Interação Semântica Low-Rank Opcional, dim=2*D): projeta [|e_pt - e_f|, e_pt * e_f]
       para dim=16 com dropout forte e soma via gate residual aprendível `alpha_gate`.
     """
@@ -93,6 +100,7 @@ class EtymologyRerankerNet(nn.Module):
         num_scalar_features: int = len(SCALAR_FEATURE_NAMES),
         emb_dim: int = 768,
         use_emb_interaction: bool = True,
+        use_self_attention: bool = False,
         hidden_dim: int = 64,
         dropout: float = 0.25,
     ):
@@ -100,18 +108,44 @@ class EtymologyRerankerNet(nn.Module):
         self.num_scalar_features = num_scalar_features
         self.emb_dim = emb_dim
         self.use_emb_interaction = use_emb_interaction
+        self.use_self_attention = use_self_attention
 
-        self.scalar_head = nn.Sequential(
-            nn.Linear(num_scalar_features, hidden_dim),
-            nn.LayerNorm(hidden_dim),
-            nn.GELU(),
-            nn.Dropout(dropout),
-            nn.Linear(hidden_dim, 32),
-            nn.LayerNorm(32),
-            nn.GELU(),
-            nn.Dropout(dropout * 0.5),
-            nn.Linear(32, 1),
-        )
+        if use_self_attention:
+            self.scalar_proj = nn.Sequential(
+                nn.Linear(num_scalar_features, hidden_dim),
+                nn.LayerNorm(hidden_dim),
+                nn.GELU(),
+                nn.Dropout(dropout),
+            )
+            self.cand_attn = nn.TransformerEncoderLayer(
+                d_model=hidden_dim,
+                nhead=4,
+                dim_feedforward=hidden_dim * 2,
+                dropout=dropout,
+                batch_first=True,
+                norm_first=True,
+            )
+            self.attn_gate = nn.Parameter(torch.tensor(0.20))
+            self.scalar_out = nn.Sequential(
+                nn.Linear(hidden_dim, 32),
+                nn.LayerNorm(32),
+                nn.GELU(),
+                nn.Dropout(dropout * 0.5),
+                nn.Linear(32, 1),
+            )
+            self.scalar_head = None
+        else:
+            self.scalar_head = nn.Sequential(
+                nn.Linear(num_scalar_features, hidden_dim),
+                nn.LayerNorm(hidden_dim),
+                nn.GELU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden_dim, 32),
+                nn.LayerNorm(32),
+                nn.GELU(),
+                nn.Dropout(dropout * 0.5),
+                nn.Linear(32, 1),
+            )
 
         if use_emb_interaction:
             self.emb_head = nn.Sequential(
@@ -132,7 +166,12 @@ class EtymologyRerankerNet(nn.Module):
         scalar_feats: torch.Tensor,
         emb_inter: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        logit = self.scalar_head(scalar_feats).squeeze(-1)
+        if self.use_self_attention:
+            h = self.scalar_proj(scalar_feats)
+            h_ctx = self.cand_attn(h.unsqueeze(0)).squeeze(0)
+            logit = self.scalar_out(h + self.attn_gate * h_ctx).squeeze(-1)
+        else:
+            logit = self.scalar_head(scalar_feats).squeeze(-1)
         if self.use_emb_interaction:
             if emb_inter is None:
                 raise ValueError("emb_inter é obrigatório quando use_emb_interaction=True.")
@@ -181,7 +220,7 @@ def build_query_tensors(
     include_emb_interaction: bool = True,
 ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
     """
-    Constrói matriz de features escalares (K, 22) e opcionalmente vetor de
+    Constrói matriz de features escalares (K, 26) e opcionalmente vetor de
     interação semântica (K, 2*D) para todas as K candidatas de uma palavra PT.
     """
     cands = entry.get("candidatas_semanticas", entry.get("top_k_candidatas", []))
@@ -190,6 +229,7 @@ def build_query_tensors(
         return torch.zeros((0, len(SCALAR_FEATURE_NAMES)), dtype=torch.float32), None
 
     pt_ascii = fold_ascii(str(entry.get("palavra_pt", "")))
+    pt_toks = _gloss_tokens(entry.get("definicao_pt", ""))
     sim_defs = np.array([float(c.get("similaridade_definicao", c.get("similaridade_semantica", 0.0))) for c in cands], dtype=np.float32)
     sim_wds = np.array([float(c.get("similaridade_palavra_def", sim_defs[i])) for i, c in enumerate(cands)], dtype=np.float32)
     dists_pan = np.array([float(c.get("distancia_fonetica", 1.0)) for c in cands], dtype=np.float32)
@@ -209,6 +249,10 @@ def build_query_tensors(
     sim_max = float(sim_defs.max())
     pan_min = float(dists_pan.min())
 
+    top5_idx = np.argsort(-sim_defs)[: min(5, k)]
+    top5_sim_mean = float(sim_defs[top5_idx].mean())
+    top5_pan_mean = float(dists_pan[top5_idx].mean())
+
     sim_ranks = _rank_pct(sim_defs, higher_is_better=True)
     pan_ranks = _rank_pct(dists_pan, higher_is_better=False)
 
@@ -217,6 +261,17 @@ def build_query_tensors(
     for idx, c in enumerate(cands):
         f_ascii = f_asciis[idx]
         is_homo = 1.0 if (pt_ascii and f_ascii and pt_ascii == f_ascii) else 0.0
+
+        if "gloss_jaccard" in c:
+            jacc = float(c["gloss_jaccard"])
+        elif pt_toks:
+            f_toks = _gloss_tokens(c.get("definicao_estrangeira", ""))
+            jacc = (len(pt_toks & f_toks) / max(len(pt_toks | f_toks), 1)) if f_toks else 0.0
+        else:
+            jacc = 0.0
+
+        n_senses = max(1, int(c.get("num_senses_foreign", 1) or 1))
+        log_senses = math.log1p(n_senses)
 
         row = [
             float(dists_pan[idx]),
@@ -241,6 +296,10 @@ def build_query_tensors(
             float(c.get("pos_match", 0.0)),
             is_homo,
             _is_boilerplate(c.get("definicao_estrangeira", "")),
+            float(jacc),
+            float(log_senses),
+            float(sim_defs[idx] - top5_sim_mean),
+            float(dists_pan[idx] - top5_pan_mean),
         ]
         rows.append(row)
 
@@ -343,7 +402,7 @@ def _calibrate_temperature(val_logits: list[torch.Tensor], val_targets: list[int
     return best_t
 
 
-def _extract_confidence_vec(entry: dict, logits: torch.Tensor, temperature: float) -> list[float]:
+def _extract_confidence_vec(entry: dict, logits: torch.Tensor, temperature: float, dim: int = 6) -> list[float]:
     cands = entry.get("candidatas_semanticas", [])
     sorted_lg, sorted_idx = torch.sort(logits, descending=True)
     top_idx = int(sorted_idx[0].item())
@@ -353,8 +412,22 @@ def _extract_confidence_vec(entry: dict, logits: torch.Tensor, temperature: floa
     margin = float((sorted_lg[0] - sorted_lg[1]).item()) if len(sorted_lg) > 1 else float(sorted_lg[0].item())
     sim_def = float(top_cand.get("similaridade_definicao", top_cand.get("similaridade_semantica", 0.0)))
     dist_fon = float(top_cand.get("distancia_fonetica", 1.0))
-    _, dist_ort_imp, _ = _imputed_ortho(top_cand)
-    return [top_prob, margin, sim_def, 1.0 - dist_fon, 1.0 - dist_ort_imp]
+
+    if dim == 5:
+        _, dist_ort_imp, _ = _imputed_ortho(top_cand)
+        return [top_prob, margin, sim_def, 1.0 - dist_fon, 1.0 - dist_ort_imp]
+
+    top10_k = min(10, len(cands))
+    top10_sims = [
+        float(cands[int(i.item())].get("similaridade_definicao", cands[int(i.item())].get("similaridade_semantica", 0.0)))
+        for i in sorted_idx[:top10_k]
+    ]
+    sim_z_top10 = (sim_def - float(np.mean(top10_sims))) / max(float(np.std(top10_sims)), 1e-4)
+
+    top5_p = probs[sorted_idx[: min(5, len(cands))]]
+    p5 = top5_p / top5_p.sum().clamp(min=1e-9)
+    ent5 = float(-(p5 * p5.clamp(min=1e-9).log()).sum().item() / math.log(len(p5))) if len(p5) > 1 else 0.0
+    return [top_prob, margin, sim_def, sim_z_top10, 1.0 - dist_fon, -ent5]
 
 
 def _fit_confidence_calibrator(
@@ -363,8 +436,9 @@ def _fit_confidence_calibrator(
     temperature: float,
 ) -> tuple[list[float], float, list[float], list[float], float, float]:
     """
-    Ajusta regressão logística 5D padronizada (z-score no split `val`) para estimar
-    P(predição correta) em faixa bem distribuída entre [0.05, 0.95].
+    Ajusta regressão logística 6D padronizada (z-score no split `val`) para estimar
+    P(predição correta) em faixa bem distribuída, incorporando z-score semântico
+    local nas Top-10 e entropia nas Top-5 (sem privilegiar homógrafos vazios).
     """
     xs, ys = [], []
     for (entry, _, _, _), lg in zip(val_items, val_logits):
@@ -374,11 +448,11 @@ def _fit_confidence_calibrator(
         top_idx = int(torch.argmax(lg).item())
         pred_lang = str(cands[top_idx].get("lingua_origem", "")).strip()
         real_lang = str(entry.get("lingua_origem_real", "")).strip()
-        xs.append(_extract_confidence_vec(entry, lg, temperature))
+        xs.append(_extract_confidence_vec(entry, lg, temperature, dim=6))
         ys.append(1.0 if pred_lang == real_lang else 0.0)
 
     if len(xs) < 10 or len(set(ys)) < 2:
-        return [1.0, 0.5, 0.5, 0.4, 0.4], 0.0, [0.0] * 5, [1.0] * 5, 0.55, 0.30
+        return [1.0, 0.5, 0.5, 0.3, 0.4, 0.3], 0.0, [0.0] * 6, [1.0] * 6, 0.55, 0.30
 
     X = torch.tensor(xs, dtype=torch.float32)
     cal_mean = X.mean(dim=0)
@@ -423,11 +497,12 @@ def _predict_calibrated_conf(
     cal_mean: list[float],
     cal_std: list[float],
 ) -> float:
-    x = torch.tensor(_extract_confidence_vec(entry, logits, temperature), dtype=torch.float32)
-    mu = torch.tensor(cal_mean, dtype=torch.float32)
-    sd = torch.tensor(cal_std, dtype=torch.float32)
+    dim = 5 if len(w) == 5 else 6
+    x = torch.tensor(_extract_confidence_vec(entry, logits, temperature, dim=dim), dtype=torch.float32)
+    mu = torch.tensor(cal_mean[:dim], dtype=torch.float32)
+    sd = torch.tensor(cal_std[:dim], dtype=torch.float32)
     x_n = (x - mu) / sd
-    wt = torch.tensor(w, dtype=torch.float32)
+    wt = torch.tensor(w[:dim], dtype=torch.float32)
     return float(torch.sigmoid(torch.dot(x_n, wt) + b).item())
 
 
@@ -443,6 +518,7 @@ def _train_single_seed(
     lang_weights: dict[str, float],
     emb_dim: int,
     use_emb_interaction: bool,
+    use_self_attention: bool,
     hidden_dim: int,
     dropout: float,
     lr: float,
@@ -460,6 +536,7 @@ def _train_single_seed(
         num_scalar_features=len(SCALAR_FEATURE_NAMES),
         emb_dim=emb_dim,
         use_emb_interaction=use_emb_interaction,
+        use_self_attention=use_self_attention,
         hidden_dim=hidden_dim,
         dropout=dropout,
     ).to(device)
@@ -586,6 +663,7 @@ def train_reranker(
     train_entries: list[dict],
     val_entries: list[dict],
     use_emb_interaction: bool = True,
+    use_self_attention: bool = False,
     hidden_dim: int = 64,
     dropout: float = 0.30,
     lr: float = 1.2e-3,
@@ -601,6 +679,7 @@ def train_reranker(
         val_entries=val_entries,
         seeds=(seed,),
         use_emb_interaction=use_emb_interaction,
+        use_self_attention=use_self_attention,
         hidden_dim=hidden_dim,
         dropout=dropout,
         lr=lr,
@@ -616,6 +695,7 @@ def train_reranker_ensemble(
     val_entries: list[dict],
     seeds: tuple[int, ...] = (42, 123, 777),
     use_emb_interaction: bool = True,
+    use_self_attention: bool = False,
     hidden_dim: int = 64,
     dropout: float = 0.30,
     lr: float = 1.2e-3,
@@ -639,7 +719,7 @@ def train_reranker_ensemble(
     for seed in seeds:
         st, hist, _ = _train_single_seed(
             train_items, val_items, scaler_mean, scaler_std, lang_weights,
-            emb_dim, use_emb_interaction, hidden_dim, dropout, lr, weight_decay, epochs, seed, device,
+            emb_dim, use_emb_interaction, use_self_attention, hidden_dim, dropout, lr, weight_decay, epochs, seed, device,
         )
         state_dicts.append(st)
         histories.append(hist)
@@ -647,6 +727,7 @@ def train_reranker_ensemble(
             num_scalar_features=len(SCALAR_FEATURE_NAMES),
             emb_dim=emb_dim,
             use_emb_interaction=use_emb_interaction,
+            use_self_attention=use_self_attention,
             hidden_dim=hidden_dim,
             dropout=dropout,
         )
@@ -684,10 +765,12 @@ def train_reranker_ensemble(
         "scaler_std": scaler_std,
         "feature_names": SCALAR_FEATURE_NAMES,
         "use_emb_interaction": use_emb_interaction,
+        "use_self_attention": use_self_attention,
         "emb_dim": emb_dim,
         "hidden_dim": hidden_dim,
         "dropout": dropout,
         "temperature": temperature,
+        "cal_dim": len(cal_w),
         "cal_w": cal_w,
         "cal_b": cal_b,
         "cal_mean": cal_mean,
@@ -752,6 +835,7 @@ def load_reranker_bundle(model_path: Path = RERANKER_MODEL_PATH) -> dict:
             num_scalar_features=len(ckpt["feature_names"]),
             emb_dim=ckpt["emb_dim"],
             use_emb_interaction=ckpt["use_emb_interaction"],
+            use_self_attention=bool(ckpt.get("use_self_attention", False)),
             hidden_dim=ckpt["hidden_dim"],
             dropout=ckpt.get("dropout", 0.30),
         )
@@ -771,12 +855,14 @@ def apply_reranker(entries: list[dict], bundle: dict) -> list[dict]:
 
     mean = bundle["scaler_mean"]
     std = bundle["scaler_std"]
+    expected_dim = len(bundle.get("feature_names", SCALAR_FEATURE_NAMES))
     use_emb = bundle["use_emb_interaction"]
     temp = float(bundle.get("temperature", 1.0))
-    cal_w = bundle.get("cal_w", [1.0, 0.5, 0.5, 0.4, 0.4])
+    cal_w = bundle.get("cal_w", [1.0, 0.5, 0.5, 0.3, 0.4, 0.3])
     cal_b = float(bundle.get("cal_b", 0.0))
-    cal_mean = bundle.get("cal_mean", [0.0] * 5)
-    cal_std = bundle.get("cal_std", [1.0] * 5)
+    cal_dim = len(cal_w)
+    cal_mean = bundle.get("cal_mean", [0.0] * cal_dim)
+    cal_std = bundle.get("cal_std", [1.0] * cal_dim)
     conf_high = float(bundle.get("conf_high", 0.55))
     conf_low = float(bundle.get("conf_low", 0.30))
 
@@ -792,7 +878,8 @@ def apply_reranker(entries: list[dict], bundle: dict) -> list[dict]:
                 continue
 
             sc, em = build_query_tensors(entry, include_emb_interaction=use_emb)
-            sc_n = (sc - mean) / std
+            sc = sc[:, :expected_dim]
+            sc_n = (sc - mean[:expected_dim]) / std[:expected_dim]
             em_d = em if use_emb else None
             logits = sum(m(sc_n, em_d) for m in models) / len(models)
             probs = F.softmax(logits / temp, dim=0).numpy()
@@ -817,3 +904,57 @@ def apply_reranker(entries: list[dict], bundle: dict) -> list[dict]:
             out_entries.append(res)
 
     return out_entries
+
+
+def main():
+    import argparse
+    import pandas as pd
+    from config import BENCHMARK_CSV, FOREIGN_WORDS_CSV, PHONETIC_COARSE_PER_LANG, PHONETIC_TOP_K_PER_LANG, PROCESSED_DIR
+    from src.phonetic_comparison import compute_phonetic_candidates_stratified, load_phonetic_results, save_phonetic_results
+    from src.semantic_comparison import ModelManager, rerank_candidates_semantic
+
+    parser = argparse.ArgumentParser(description="Treina ensemble do Reranker Neural PyTorch")
+    parser.add_argument("--epochs", type=int, default=45)
+    parser.add_argument("--seeds", type=int, nargs="+", default=[42, 123, 777])
+    parser.add_argument("--use-self-attention", action="store_true", help="Ativar Cross-Candidate Self-Attention")
+    parser.add_argument("--no-emb-interaction", action="store_true", help="Treinar apenas com features escalares")
+    parser.add_argument("--recompute-phonetic", action="store_true")
+    parser.add_argument("--output", type=str, default=str(RERANKER_MODEL_PATH))
+    args = parser.parse_args()
+
+    phonetic_cache = PROCESSED_DIR / "benchmark_phonetic_stratified.csv"
+    if not args.recompute_phonetic and phonetic_cache.exists():
+        phonetic_all = load_phonetic_results(phonetic_cache)
+    else:
+        bench_df = pd.read_csv(BENCHMARK_CSV, encoding="utf-8")
+        foreign_df = pd.read_csv(FOREIGN_WORDS_CSV, encoding="utf-8")
+        foreign_df["fonetica_ipa"] = foreign_df["fonetica_ipa"].fillna("")
+        phonetic_all = compute_phonetic_candidates_stratified(
+            bench_df, foreign_df, top_k_per_lang=PHONETIC_TOP_K_PER_LANG, coarse_per_lang=PHONETIC_COARSE_PER_LANG
+        )
+        save_phonetic_results(phonetic_all, phonetic_cache)
+
+    mm = ModelManager()
+    use_emb = not args.no_emb_interaction
+    e5_all = rerank_candidates_semantic(phonetic_all, model_manager=mm, method="contrastive_def", return_embeddings=use_emb)
+    train_entries = [e for e in e5_all if e.get("split") == "train"]
+    val_entries = [e for e in e5_all if e.get("split") == "val"]
+
+    bundle = train_reranker_ensemble(
+        train_entries=train_entries,
+        val_entries=val_entries,
+        seeds=tuple(args.seeds),
+        use_emb_interaction=use_emb,
+        use_self_attention=args.use_self_attention,
+        epochs=args.epochs,
+        save_path=Path(args.output),
+    )
+    vm = bundle["val_metrics"]
+    print(
+        f"[OK] Reranker salvo em {args.output} | val_acc1={vm['lang_acc1']:.2%} "
+        f"| val_ety_r1={vm['etymon_r1']:.2%} | val_mrr={vm['mrr']:.4f} | val_f1={vm['macro_f1']:.4f}"
+    )
+
+
+if __name__ == "__main__":
+    main()

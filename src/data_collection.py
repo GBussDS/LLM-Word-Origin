@@ -269,10 +269,18 @@ def _extract_definition(senses: list[dict], max_glosses: int = 4) -> str:
 
 
 def _is_form_of_entry(senses: list[dict]) -> bool:
-    """Retorna True se todos os senses da entrada são meras flexões (form_of)."""
+    """Retorna True se todos os senses da entrada são flexões ou redirecionamentos (form_of / alt_of)."""
     if not senses:
         return True
-    return all(("form_of" in s or "form-of" in s.get("tags", [])) for s in senses)
+    return all(
+        (
+            "form_of" in s
+            or "form-of" in s.get("tags", [])
+            or "alt_of" in s
+            or "alt-of" in s.get("tags", [])
+        )
+        for s in senses
+    )
 
 
 def _has_unknown_etymology(entry: dict, strict: bool = False) -> bool:

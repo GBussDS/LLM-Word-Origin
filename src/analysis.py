@@ -484,6 +484,32 @@ def generate_dashboard_html(
             <div class="chart-img-wrap"><img src="matriz_confusao_linguas.png" alt="Matriz de Confusão"></div>
         </div>
         """
+    if (output_path.parent / "reranker_training_curve.png").exists():
+        extra_charts += """
+        <div class="chart-card">
+            <div class="chart-card-header">Curva de Treinamento (Reranker Neural)</div>
+            <div class="chart-img-wrap"><img src="reranker_training_curve.png" alt="Curva de Treinamento"></div>
+        </div>
+        """
+    if (output_path.parent / "calibracao_confianca.png").exists():
+        extra_charts += """
+        <div class="chart-card">
+            <div class="chart-card-header">Calibra&ccedil;&atilde;o de Confian&ccedil;a e Controles Negativos</div>
+            <div class="chart-img-wrap"><img src="calibracao_confianca.png" alt="Calibração de Confiança"></div>
+        </div>
+        """
+
+    lang_options = "".join(
+        f'<option value="{html.escape(str(lg))}">{html.escape(str(lg))}</option>'
+        for lg in sorted(valid_langs.astype(str).unique())
+    )
+    conf_options = ""
+    if "status_confianca" in df.columns:
+        conf_vals = sorted({str(v) for v in df["status_confianca"].dropna() if str(v).strip()})
+        conf_options = "".join(
+            f'<option value="{html.escape(st)}">{html.escape(st)}</option>'
+            for st in conf_vals
+        )
 
     dataset_json = json.dumps(records, ensure_ascii=False)
     med_fon = f"{fon.median():.3f}" if len(fon) else "-"
@@ -521,6 +547,9 @@ def generate_dashboard_html(
         .chart-img-wrap img {{ width: 100%; height: auto; }}
         .table-controls {{ display: flex; gap: 1rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap; }}
         .search-box {{ background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 0.7rem 1rem; border-radius: 0.6rem; width: 320px; }}
+        .table-controls {{ display: flex; gap: 0.85rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap; }}
+        .search-box, .filter-select {{ background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 0.7rem 1rem; border-radius: 0.6rem; font-family: inherit; font-size: 0.92rem; }}
+        .search-box {{ width: 320px; }}
         .table-container {{ background: var(--surface); border: 1px solid var(--border); border-radius: 1rem; overflow-x: auto; }}
         table {{ width: 100%; border-collapse: collapse; }}
         th, td {{ padding: 0.85rem 1rem; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.92rem; }}
@@ -570,6 +599,15 @@ def generate_dashboard_html(
     <div class="section-title">&#128269; Resultados Etimol&oacute;gicos</div>
     <div class="table-controls">
         <input type="text" id="search" class="search-box" placeholder="Filtrar palavra, candidata ou língua..." oninput="filterTable()">
+        <input type="text" id="search" class="search-box" placeholder="Filtrar palavra, candidata ou definição..." oninput="filterTable()">
+        <select id="langFilter" class="filter-select" onchange="filterTable()">
+            <option value="">Todas as l&iacute;nguas</option>
+            {lang_options}
+        </select>
+        <select id="confFilter" class="filter-select" onchange="filterTable()">
+            <option value="">Todas as confian&ccedil;as</option>
+            {conf_options}
+        </select>
         <span id="rowCount" style="color: var(--text-muted); font-size: 0.9rem;">Mostrando {len(df)} palavras</span>
     </div>
     <div class="table-container">
@@ -599,10 +637,14 @@ def generate_dashboard_html(
 
     <script>
         const dataset = {dataset_json};
+        function esc(s) {{
+            return String(s ?? '').replace(/[&<>"']/g, ch => ({{'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}}[ch]));
+        }}
         function renderTable(rows) {{
             const tbody = document.getElementById('tableBody');
             document.getElementById('rowCount').textContent = `Mostrando ${{rows.length}} palavras`;
             tbody.innerHTML = rows.map((r, idx) => {{
+            tbody.innerHTML = rows.map((r) => {{
                 const status = r.status_confianca || 'Média';
                 const pillCls = status.startsWith('Alta') ? 'pill-Alta' : (status.startsWith('Baixa') ? 'pill-Baixa' : 'pill-Média');
                 const confStr = r.confianca !== null ? `${{(r.confianca*100).toFixed(1)}}% (${{status}})` : status;
@@ -614,17 +656,34 @@ def generate_dashboard_html(
                     <td>${{r.distancia_fonetica !== null ? r.distancia_fonetica.toFixed(3) : '-'}}</td>
                     <td>${{r.similaridade_semantica !== null ? r.similaridade_semantica.toFixed(4) : '-'}}</td>
                     <td><span class="pill ${{pillCls}}">${{confStr}}</span></td>
+                    <td><b>${{esc(r.palavra_pt)}}</b></td>
+                    <td class="mono">${{esc(r.fonetica_pt)}}</td>
+                    <td><b>${{esc(r.palavra_estrangeira)}}</b></td>
+                    <td>${{esc(r.lingua_origem)}}</td>
+                    <td>${{r.distancia_fonetica !== null ? Number(r.distancia_fonetica).toFixed(3) : '-'}}</td>
+                    <td>${{r.similaridade_semantica !== null ? Number(r.similaridade_semantica).toFixed(4) : '-'}}</td>
+                    <td><span class="pill ${{pillCls}}">${{esc(confStr)}}</span></td>
                     <td><button class="btn" onclick="openModal(${{dataset.indexOf(r)}})">Top-10</button></td>
                 </tr>`;
             }}).join('');
         }}
         function filterTable() {{
             const q = document.getElementById('search').value.toLowerCase();
+            const lf = document.getElementById('langFilter').value;
+            const cf = document.getElementById('confFilter').value;
             renderTable(dataset.filter(r =>
                 r.palavra_pt.toLowerCase().includes(q) ||
                 r.palavra_estrangeira.toLowerCase().includes(q) ||
                 r.lingua_origem.toLowerCase().includes(q) ||
                 r.definicao_pt.toLowerCase().includes(q)
+                (!lf || r.lingua_origem === lf) &&
+                (!cf || r.status_confianca === cf) &&
+                (
+                    r.palavra_pt.toLowerCase().includes(q) ||
+                    r.palavra_estrangeira.toLowerCase().includes(q) ||
+                    r.lingua_origem.toLowerCase().includes(q) ||
+                    r.definicao_pt.toLowerCase().includes(q)
+                )
             ));
         }}
         function openModal(idx) {{
@@ -637,8 +696,10 @@ def generate_dashboard_html(
                 const dist = c.distancia_fonetica ?? 0;
                 return `<tr>
                     <td>${{i+1}}</td><td><b>${{c.palavra_estrangeira || ''}}</b></td><td>${{c.lingua_origem || ''}}</td>
+                    <td>${{i+1}}</td><td><b>${{esc(c.palavra_estrangeira || '')}}</b></td><td>${{esc(c.lingua_origem || '')}}</td>
                     <td>${{Number(dist).toFixed(3)}}</td><td>${{Number(sim).toFixed(4)}}</td>
                     <td>${{c.definicao_estrangeira || ''}}</td>
+                    <td>${{esc(c.definicao_estrangeira || '')}}</td>
                 </tr>`;
             }}).join('');
             document.getElementById('detailModal').classList.add('active');
