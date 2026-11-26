@@ -1,21 +1,27 @@
 # Core - Deep Learning
 torch>=2.0
 transformers>=4.30
+sentencepiece>=0.2.0
+huggingface-hub>=0.20
 
-# Fonética
-epitran>=1.24          # Grafema → IPA (fallback quando Kaikki não tem IPA)
-panphon>=0.20          # Distância fonética por features articulatórias
+# Fonética e Ortografia
+panphon>=0.20          # Distância fonética por features articulatórias (26 dim.)
+editdistance>=0.6      # Poda rápida multi-visão (IPA / Dolgopolsky / ortografia)
+# epitran>=1.24        # Opcional: fallback grafema -> IPA (se ausente, usa G2P determinístico integrado)
 
-# Dados
+# Dados e Métricas
 pandas>=2.0
+numpy>=1.24
+scikit-learn>=1.3
 requests               # Download dos dumps Kaikki.org
 
 # Visualização
 matplotlib>=3.7
 seaborn>=0.12
 plotly>=5.15
+ipywidgets>=8.0
 
-# Utilitários
+# Utilitários e Testes
 tqdm                   # Barras de progresso
-numpy>=1.24
 openpyxl               # Exportação Excel
+pytest>=8.0

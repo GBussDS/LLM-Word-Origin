@@ -228,7 +228,11 @@ def build_final_dataset(
         if use_combined_score and best:
             row["score_combinado"] = best["score_combinado"]
 
-        row["top10_candidatas"] = json.dumps(candidates[:top_n_json], ensure_ascii=False)
+        clean_top10 = [
+            {k: v for k, v in c.items() if not k.startswith("_")}
+            for c in candidates[:top_n_json]
+        ]
+        row["top10_candidatas"] = json.dumps(clean_top10, ensure_ascii=False)
         rows.append(row)
 
     df = pd.DataFrame(rows)

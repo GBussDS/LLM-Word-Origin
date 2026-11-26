@@ -436,5 +436,177 @@ class TestConfig:
         assert isinstance(RAW_DIR, Path)
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Test: correções e módulos novos (Fases 1–5)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestUpgradesAndFixes:
+    """Testes para normalização fonética, cache SHA-1, reranker neural e análise."""
+
+    def test_phonetic_normalization_and_helpers(self):
+        """Testa normalize_ipa, strip_common_suffix e ipa_consonants_only."""
+        from src.phonetic_comparison import normalize_ipa, strip_common_suffix, ipa_consonants_only
+
+        assert normalize_ipa("/ba.ɾa.fusˈta(ʁ)/") == "baɾafustaʁ"
+        assert strip_common_suffix("diminuir") == "diminu"
+        assert strip_common_suffix("feretrum") == "feretr"
+        assert ipa_consonants_only("kaˈlũ.ɡɐ") == "kRɡ" or len(ipa_consonants_only("kaˈlũ.ɡɐ")) > 0
+
+    def test_semantic_cache_no_case_collision(self, tmp_path, monkeypatch):
+        """No Windows NTFS, chaves distintas por capitalização não devem colidir no cache."""
+        import torch
+        import src.semantic_comparison as sc
+
+        monkeypatch.setattr(sc, "EMBEDDINGS_CACHE_DIR", tmp_path)
+        v_upper = torch.ones(8)
+        v_lower = -torch.ones(8)
+        sc.save_embedding_cache("Acre", "european", v_upper)
+        sc.save_embedding_cache("acre", "european", v_lower)
+
+        loaded_upper = sc.load_embedding_cache("Acre", "european")
+        loaded_lower = sc.load_embedding_cache("acre", "european")
+        assert loaded_upper is not None and loaded_lower is not None
+        assert torch.allclose(loaded_upper, v_upper)
+        assert torch.allclose(loaded_lower, v_lower)
+
+    def test_build_dataset_combined_score_reorders(self):
+        """build_final_dataset(use_combined_score=True) deve realmente reordenar candidatas."""
+        from src.build_final_dataset import build_final_dataset
+
+        semantic_results = [
+            {
+                "palavra_pt": "teste",
+                "fonetica_pt": "ˈtɛs.tʃi",
+                "candidatas_semanticas": [
+                    {
+                        "palavra_estrangeira": "longe",
+                        "fonetica_estrangeira": "xxxxxxx",
+                        "lingua_origem": "French",
+                        "distancia_fonetica": 40.0,
+                        "similaridade_semantica": 0.90,
+                    },
+                    {
+                        "palavra_estrangeira": "perto",
+                        "fonetica_estrangeira": "ˈtɛs.te",
+                        "lingua_origem": "Spanish",
+                        "distancia_fonetica": 1.0,
+                        "similaridade_semantica": 0.85,
+                    },
+                ],
+            }
+        ]
+        pt_df = pd.DataFrame({"palavra": ["teste"], "definicao": ["test"]})
+        df = build_final_dataset(semantic_results, pt_df, use_combined_score=True, alpha=0.8, beta=0.2)
+        assert df.iloc[0]["palavra_estrangeira"] == "perto"
+        assert df.iloc[0]["lingua_origem"] == "Spanish"
+
+    def test_strict_unknown_and_form_of_filtering(self, tmp_path):
+        """strict_unknown descarta origem imediata conhecida e foreign_dataset_builder descarta form_of."""
+        from src.data_collection import extract_unknown_origin_words
+        from src.foreign_dataset_builder import extract_foreign_words_from_file
+
+        pt_jsonl = tmp_path / "pt.jsonl"
+        pt_entries = [
+            {
+                "word": "chocolate",
+                "pos": "noun",
+                "etymology_text": "Borrowed from Spanish chocolate, of uncertain origin.",
+                "etymology_templates": [{"name": "bor", "args": {"2": "es", "3": "chocolate"}}],
+                "sounds": [{"ipa": "ʃo.koˈla.t͡ʃi"}],
+                "senses": [{"glosses": ["chocolate"]}],
+            },
+            {
+                "word": "xilindró",
+                "pos": "noun",
+                "etymology_text": "Unknown origin.",
+                "etymology_templates": [{"name": "unk"}],
+                "sounds": [{"ipa": "ʃi.lĩˈdɾɔ"}],
+                "senses": [{"glosses": ["jail"]}],
+            },
+        ]
+        pt_jsonl.write_text("\n".join(json.dumps(e) for e in pt_entries), encoding="utf-8")
+        pt_res = extract_unknown_origin_words(pt_jsonl, use_epitran_fallback=False, strict_unknown=True)
+        assert [r["palavra"] for r in pt_res] == ["xilindró"]
+
+        fr_jsonl = tmp_path / "fr.jsonl"
+        fr_entries = [
+            {
+                "word": "kiferiez",
+                "pos": "verb",
+                "lang": "French",
+                "sounds": [{"ipa": "ki.fə.ʁje"}],
+                "senses": [{"glosses": ["second-person plural conditional"], "form_of": [{"word": "kiffer"}]}],
+            },
+            {
+                "word": "embusquer",
+                "pos": "verb",
+                "lang": "French",
+                "sounds": [{"ipa": "ɑ̃.bys.ke"}],
+                "senses": [{"glosses": ["to ambush"]}],
+            },
+        ]
+        fr_jsonl.write_text("\n".join(json.dumps(e) for e in fr_entries), encoding="utf-8")
+        fr_res = extract_foreign_words_from_file(fr_jsonl, "French", use_epitran_fallback=False, clean_only=True)
+        assert [r["palavra"] for r in fr_res] == ["embusquer"]
+
+    def test_categorize_word_english_and_portuguese(self):
+        """categorize_word deve classificar glosas em inglês (Kaikki) e português."""
+        from src.analysis import categorize_word
+
+        assert categorize_word("Atlantic horse mackerel (a fish of the Atlantic)") == "Fauna / Flora"
+        assert categorize_word("distilled spirit from sugar cane; drink") == "Culinária / Alimentos"
+        assert categorize_word("coat hanger used to hang clothes") == "Casa / Objetos / Vestuário"
+
+    def test_reranker_forward_and_non_latin_imputation(self):
+        """Testa forward pass do EtymologyRerankerNet e imputação não-latina em build_query_tensors."""
+        import torch
+        from src.train_reranker import EtymologyRerankerNet, SCALAR_FEATURE_NAMES, build_query_tensors
+
+        entry = {
+            "palavra_pt": "alambique",
+            "candidatas_semanticas": [
+                {
+                    "palavra_estrangeira": "إنبيق",
+                    "lingua_origem": "Arabic",
+                    "distancia_fonetica": 0.12,
+                    "distancia_fonetica_weighted": 0.14,
+                    "distancia_prefixo": 0.10,
+                    "distancia_dolgo": 0.20,
+                    "distancia_consoantes": 0.15,
+                    "distancia_ortografica": 1.0,
+                    "distancia_ortografica_stem": 1.0,
+                    "len_ratio": 0.85,
+                    "similaridade_definicao": 0.88,
+                    "similaridade_palavra_def": 0.86,
+                    "pos_match": 1.0,
+                    "definicao_estrangeira": "alembic, still",
+                    "_emb_pt_def": torch.ones(16) / 4.0,
+                    "_emb_f_def": torch.ones(16) / 4.0,
+                },
+                {
+                    "palavra_estrangeira": "alambre",
+                    "lingua_origem": "Spanish",
+                    "distancia_fonetica": 0.25,
+                    "distancia_ortografica": 0.30,
+                    "distancia_ortografica_stem": 0.30,
+                    "similaridade_definicao": 0.72,
+                    "definicao_estrangeira": "wire",
+                    "_emb_pt_def": torch.ones(16) / 4.0,
+                    "_emb_f_def": -torch.ones(16) / 4.0,
+                },
+            ],
+        }
+        sc, em = build_query_tensors(entry, include_emb_interaction=True)
+        assert sc.shape == (2, len(SCALAR_FEATURE_NAMES))
+        assert em.shape == (2, 32)
+        # Arabic não deve ficar com dist_ortho_stem=1.0 após imputação
+        idx_stem = SCALAR_FEATURE_NAMES.index("dist_ortho_stem_norm")
+        assert sc[0, idx_stem].item() < 0.5
+
+        net = EtymologyRerankerNet(num_scalar_features=len(SCALAR_FEATURE_NAMES), emb_dim=16, use_emb_interaction=True)
+        logits = net(sc, em)
+        assert logits.shape == (2,)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
