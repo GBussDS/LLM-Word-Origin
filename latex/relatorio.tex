@@ -30,15 +30,10 @@
 
 \title{Descoberta Autom\'atica de Origens Etimol\'ogicas do Portugu\^es via Recupera\c{c}\~ao Fon\'etico-Lexical, Embeddings Contrastivos e Reranker Neural Cross-Modal com Self-Attention}
 
-% TODO: Preencher os nomes, codigos e e-mails reais dos integrantes antes da entrega final
 \author{%
-  Nome do(a) Aluno(a) 1 \\
-  C\'odigo do Aluno(a) 1 \\
-  \texttt{aluno1@email.com}%
+  Guilherme Buss%
   \AuthorBreak
-  Nome do(a) Aluno(a) 2 \\
-  C\'odigo do Aluno(a) 2 \\
-  \texttt{aluno2@email.com}%
+  Lu\'is Felipe Marciano%
 }
 
 \date{2026}
@@ -83,8 +78,8 @@ Para respond\^e-la, estabelecemos quatro objetivos verific\'aveis:
 \subsection{Conex\~ao com os Temas da Disciplina e Principais Contribui\c{c}\~oes}
 O projeto dialoga diretamente com tr\^es eixos centrais de Deep Learning:
 \begin{itemize}
-  \item \textbf{Unlabeled Data (Aprendizado sobre Dados N\~ao Rotulados / Fracamente Supervisados):} extra\c{c}\~ao de sinais estruturais em quase um milh\~ao de verbetes lexicogr\'aficos n\~ao pareados etimologicamente e aplicac\~ao sobre um corpus-alvo genuinamente sem r\'otulos (592 palavras obscuras).
-  \item \textbf{Self-Attention e LLMs:} uso de representac\~oes contrastivas densas (\texttt{intfloat/multilingual-e5-base}) sobre glosas lexicogr\'aficas aliado a um bloco de \emph{Cross-Candidate Self-Attention} (\texttt{nn.TransformerEncoderLayer}) que compara simultaneamente at\'e $\sim 330$ candidatas de uma consulta para desambiguar cognatos concorrentes.
+  \item \textbf{Unlabeled Data (Aprendizado sobre Dados N\~ao Rotulados / Fracamente Supervisados):} extra\c{c}\~ao de sinais estruturais em quase um milh\~ao de verbetes lexicogr\'aficos n\~ao pareados etimologicamente e aplica\c{c}\~ao sobre um corpus-alvo genuinamente sem r\'otulos (592 palavras obscuras).
+  \item \textbf{Self-Attention e LLMs:} uso de representa\c{c}\~oes contrastivas densas (\texttt{intfloat/multilingual-e5-base}) sobre glosas lexicogr\'aficas aliado a um bloco de \emph{Cross-Candidate Self-Attention} (\texttt{nn.TransformerEncoderLayer}) que compara simultaneamente at\'e $\sim 330$ candidatas de uma consulta para desambiguar cognatos concorrentes.
   \item \textbf{Domain Adaptation (Adapta\c{c}\~ao Cross-Modal e Cross-Lingue):} transfer\^encia de conhecimento articulat\'orio universal (\emph{PanPhon}) e sem\^antica normalizada via glosas em ingl\^es para l\'inguas ausentes dos grandes modelos de linguagem (como o Tupi Antigo) e para alfabetos distintos (escrita \'arabe).
 \end{itemize}
 
@@ -99,7 +94,7 @@ A detec\c{c}\~ao computacional de parentesco e empr\'estimos lexicais apoia-se e
 
 \textbf{Recursos Lexicogr\'aficos Estruturados.} Ylonen~\cite{ylonen2022wiktextract} introduziu o \emph{Wiktextract} (e sua distribui\c{c}\~ao p\'ublica \emph{Kaikki.org}), convertendo verbetes semi-estruturados do Wiktionary em registros JSONL contendo pron\'uncias em IPA, classes gramaticais (\emph{POS}), glosas em ingl\^es e \'arvores de \emph{templates} etimol\'ogicos. Embora essencial em escala, o dado bruto mistura lemas com milh\~oes de flex\~oes (\texttt{form\_of}), redirecionamentos (\texttt{alt\_of}) e reempr\'estimos modernos circulares, demandando filtragem causal espec\'ifica.
 
-\textbf{Comparac\~ao Fon\'etica e Classes Articulat\'orias.} Mortensen et al.~\cite{mortensen2016panphon} desenvolveram o \emph{PanPhon}, que mapeia cada segmento do Alfabeto Fon\'etico Internacional (IPA) para vetores tern\'arios em 26 tra\c{c}os articulat\'orios (\emph{syl, son, cons, cont, delrel, lat, nas, strid, voi, sg, cg, ant, cor, distr, lab, hi, lo, back, round, velaric, tense, long, hitone, lotone}, entre outros), permitindo calcular dist\^ancias de edi\c{c}\~ao fonol\'ogicas graduais e ponderadas. Complementarmente, List et al.~\cite{list2017potential} demonstraram o potencial da compara\c{c}\~ao autom\'atica de palavras usando redu\c{c}\~ao a classes consonantais amplas (como as classes de Dolgopolsky), oferecendo robustez contra altern\c{c}\~oes voc\'alicas diacr\^onicas na etapa de filtragem r\'apida.
+\textbf{Compara\c{c}\~ao Fon\'etica e Classes Articulat\'orias.} Mortensen et al.~\cite{mortensen2016panphon} desenvolveram o \emph{PanPhon}, que mapeia cada segmento do Alfabeto Fon\'etico Internacional (IPA) para vetores tern\'arios em 26 tra\c{c}os articulat\'orios (\emph{syl, son, cons, cont, delrel, lat, nas, strid, voi, sg, cg, ant, cor, distr, lab, hi, lo, back, round, velaric, tense, long, hitone, lotone}, entre outros), permitindo calcular dist\^ancias de edi\c{c}\~ao fonol\'ogicas graduais e ponderadas. Complementarmente, List et al.~\cite{list2017potential} demonstraram o potencial da compara\c{c}\~ao autom\'atica de palavras usando redu\c{c}\~ao a classes consonantais amplas (como as classes de Dolgopolsky), oferecendo robustez contra altern\^ancias voc\'alicas diacr\^onicas na etapa de filtragem r\'apida.
 
 \textbf{Embeddings Multil\'ingues para Cognatos e Empr\'estimos.} Conneau et al.~\cite{conneau2020xlmr} propuseram o \emph{XLM-RoBERTa}, treinado via modelagem mascarada em 100 l\'inguas, posteriormente adaptado por Alabi et al.~\cite{alabi2022afroxlmr} (\emph{AfroXLMR}) para l\'inguas africanas e expandido por Adebara et al.~\cite{adebara2023serengeti} (\emph{SERENGETI}) para mais de 500 l\'inguas e dialetos da \'Africa. Na tarefa espec\'ifica de detec\c{c}\~ao de cognatos e empr\'estimos, Kanojia et al.~\cite{kanojia2020cognate} e Nath et al.~\cite{nath2022loanword} exploraram o uso de \emph{embeddings} contextuais multil\'ingues combinados a sinais ortogr\'aficos/fon\'eticos. Contudo, em contraste com esses estudos que pressup\~oem palavras inseridas em contexto frasal ou utilizam encoders distintos entre pares de l\'inguas, mostramos experimentalmente que encoders mascarados aplicados a palavras isoladas exibem forte anisotropia e deslocamento de escala entre modelos. Para contornar essa limita\c{c}\~ao, adotamos o modelo contrastivo \emph{Multilingual-E5} de Wang et al.~\cite{wang2024multilingual}, treinado em pares \emph{query--passage} com normaliza\c{c}\~ao cosseno calibrada, operando sobre as glosas em ingl\^es normalizadas pelo Kaikki.org.
 
@@ -108,7 +103,7 @@ A detec\c{c}\~ao computacional de parentesco e empr\'estimos lexicais apoia-se e
 \label{sec:data}
 % ============================================================================
 
-Todos os dados foram obtidos a partir dos \emph{dumps} JSONL do Kaikki.org~\cite{ylonen2022wiktextract} (Wiktionary em ingl\^es). A Figura~\ref{fig:pipeline} resume o fluxo de dados at\'e o dataset final, enquanto esta se\c{c}\~ao detalha os filtros causais, a cobertura lingu\'istica e a particionamento do \emph{benchmark}.
+Todos os dados foram obtidos a partir dos \emph{dumps} JSONL do Kaikki.org~\cite{ylonen2022wiktextract} (Wiktionary em ingl\^es). A Figura~\ref{fig:pipeline} resume o fluxo de dados at\'e o dataset final, enquanto esta se\c{c}\~ao detalha os filtros causais, a cobertura lingu\'istica e o particionamento do \emph{benchmark}.
 
 \subsection{Limpeza Causal do Corpus Estrangeiro e Cobertura de L\'inguas}
 Na vers\~ao inicial, a extra\c{c}\~ao ing\^enua acumulava mais de $4{,}54$ milh\~oes de linhas dominadas por flex\~oes verbais, variantes gr\'aficas e entradas sem defini\c{c}\~ao. Para construir a base limpa (\texttt{data/processed/foreign\_words.csv}, implementada em \texttt{src/foreign\_dataset\_builder.py}), aplicamos cinco filtros estritos com \texttt{clean\_only=True}:
@@ -124,7 +119,7 @@ Para l\'inguas sub-representadas com ortografia fortemente fon\^emica como o \te
 
 \begin{table}[H]
   \centering
-  \caption{Invent\'ario da base estrangeira limpa (\texttt{foreign\_words.csv}) ap\'os os filtros causais da Iterac\~ao 4.}
+  \caption{Invent\'ario da base estrangeira limpa (\texttt{foreign\_words.csv}) ap\'os os filtros causais da Itera\c{c}\~ao 4.}
   \label{tab:foreign_langs}
   \begin{tabular}{llrrrc}
     \toprule
@@ -203,7 +198,7 @@ O desenvolvimento seguiu um ciclo emp\'irico de diagn\'ostico, corre\c{c}\~ao e 
 
 Em particular, dois achados emp\'iricos merecem registro t\'ecnico detalhado:
 \begin{enumerate}
-  \item \textbf{Anisotropia e Vi\'es Cross-Modelo em Palavras Isoladas:} Medindo a similaridade cosseno entre pares aleat\'orios de palavras do corpus, obtivemos $\mu = 0{,}9914$ no \texttt{xlm-roberta-base} e $\mu = 0{,}9016$ no \texttt{Davlan/afro-xlmr-base}. Essa diferen\c{c}a de base ($\Delta \approx +0{,}09$) fazia candidatas europeias vencerem candidatas africanas independentemente do conte\'udo sem\^antico. Ao migrar para um \emph{encoder} contrastivo \'unico sobre glosas em ingl\^es (\texttt{multilingual-e5-base}), a distribuic\~ao passou a formar um sino bem espa\c{c}ado ($\mu = 0{,}8302$, mediana $0{,}8271$ no dataset final).
+  \item \textbf{Anisotropia e Vi\'es Cross-Modelo em Palavras Isoladas:} Medindo a similaridade cosseno entre pares aleat\'orios de palavras do corpus, obtivemos $\mu = 0{,}9914$ no \texttt{xlm-roberta-base} e $\mu = 0{,}9016$ no \texttt{Davlan/afro-xlmr-base}. Essa diferen\c{c}a de base ($\Delta \approx +0{,}09$) fazia candidatas europeias vencerem candidatas africanas independentemente do conte\'udo sem\^antico. Ao migrar para um \emph{encoder} contrastivo \'unico sobre glosas em ingl\^es (\texttt{multilingual-e5-base}), a distribui\c{c}\~ao passou a formar um sino bem espa\c{c}ado ($\mu = 0{,}8302$, mediana $0{,}8271$ no dataset final).
   \item \textbf{Otimiza\c{c}\~ao de Mem\'oria no Windows (\texttt{spawn}):} Ao incorporar o \'indice invertido de glosas em $353.170$ lemas, a serializa\c{c}\~ao ing\^enua de \texttt{frozenset}s e listas de defini\c{c}\~oes para 4 processos paralelos provocava \texttt{MemoryError}. A separa\c{c}\~ao estrita entre metadados no processo pai e vetores num\'ericos compactos (\texttt{array('H')} para comprimentos de glosa e \texttt{array('I')} para \emph{postings}) no pool de 2 \emph{workers} reduziu o consumo de RAM em mais de uma ordem de grandeza, garantindo execu\c{c}\~ao est\'avel.
 \end{enumerate}
 
@@ -255,7 +250,7 @@ Para evitar que l\'inguas com centenas de milhares de entradas (como o ingl\^es)
 \begin{equation}
 s_{\mathrm{phon}}(p_{\mathrm{pt}}, p_f) = 0{,}55\, d_{\mathrm{edit}}(p_{\mathrm{pt}}, p_f) + 0{,}25\, d_{\mathrm{edit}}(\mathrm{skel}(p_{\mathrm{pt}}), \mathrm{skel}(p_f)) + 0{,}20\, d_{\mathrm{edit}}(\mathrm{cons}(p_{\mathrm{pt}}), \mathrm{cons}(p_f)),
 \end{equation}
-tomando-se o m\'inimo com a forma sem o prefixo inicial \emph{al-} (e assimilac\~oes \emph{aw-/ar-/as-/az-}) quando a l\'ingua candidata \'e o \'arabe. Em paralelo, um \'indice invertido de tokens lexicais de glosas (descartando \emph{stopwords} e termos com frequ\^encia documental $> \max(250, 3\%)$) recupera candidatas que compartilham termos definicionais via escore $0{,}50\,s_{\mathrm{phon}} + 0{,}50\,(1 - \mathrm{Jaccard})$, rompendo a barreira de transforma\c{c}\~oes fonol\'ogicas fortes.
+tomando-se o m\'inimo com a forma sem o prefixo inicial \emph{al-} (e assimila\c{c}\~oes \emph{aw-/ar-/as-/az-}) quando a l\'ingua candidata \'e o \'arabe. Em paralelo, um \'indice invertido de tokens lexicais de glosas (descartando \emph{stopwords} e termos com frequ\^encia documental $> \max(250, 3\%)$) recupera candidatas que compartilham termos definicionais via escore $0{,}50\,s_{\mathrm{phon}} + 0{,}50\,(1 - \mathrm{Jaccard})$, rompendo a barreira de transforma\c{c}\~oes fonol\'ogicas fortes.
 
 No Est\'agio 1b, a lista curta resultante (at\'e $260$ por l\'ingua mais cota lexical de at\'e $60$) \'e avaliada com a dist\^ancia exata em 26 tra\c{c}os do PanPhon~\cite{mortensen2016panphon}. Para escritas n\~ao latinas onde o dobramento ASCII resulta vazio ($f_{\mathrm{ascii}} = \emptyset$, caso do \'arabe), aplica-se imputa\c{c}\~ao fon\'etico-consonantal em vez da penalidade m\'axima $1{,}0$:
 \begin{equation}
@@ -424,7 +419,7 @@ Aplicando o \emph{pipeline} final calibrado \`as \textbf{592 palavras} de origem
   \includegraphics[width=0.49\textwidth]{data/final/distribuicao_scores.png}
   \hfill
   \includegraphics[width=0.49\textwidth]{data/final/fonetica_vs_semantica.png}
-  \caption{\textbf{Esquerda:} Distribuic\~ao das dist\^ancias fon\'eticas ($\mu=0{,}172$, med.\ $0{,}183$) e similaridades E5 ($\mu=0{,}8302$, med.\ $0{,}8271$). \textbf{Direita:} Dispers\~ao bidimensional som $\times$ significado.}
+  \caption{\textbf{Esquerda:} Distribui\c{c}\~ao das dist\^ancias fon\'eticas ($\mu=0{,}172$, med.\ $0{,}183$) e similaridades E5 ($\mu=0{,}8302$, med.\ $0{,}8271$). \textbf{Direita:} Dispers\~ao bidimensional som $\times$ significado.}
   \label{fig:scores_scatter}
 \end{figure}
 
@@ -506,7 +501,7 @@ A Tabela~\ref{tab:cases} apresenta exemplos representativos extra\'idos diretame
 \textbf{Limita\c{c}\~oes Abertas e Trabalhos Futuros.}
 \begin{enumerate}
   \item \textbf{Empr\'estimos indiretos e cronologia bidirecional:} Embora o filtro \texttt{\_is\_borrowed\_from\_portuguese} tenha removido $\sim 584$ reempr\'estimos diretos de \texttt{pt}, casos em que o Wiktionary registra cadeias multi-etapas em l\'inguas terceiras (como \emph{capoeira} ou \emph{abacaxi} no ingl\^es, ou \emph{cacha\c{c}a} no espanhol) ainda emergem como candidatos plaus\'iveis sincronicamente. A constru\c{c}\~ao de um grafo diacr\^onico multi-\emph{hop} mitigaria essa assimetria temporal.
-  \item \textbf{L\'inguas africanas ausentes no Kaikki.org:} A indisponibilidade por HTTP 404 de \emph{Kimbundu}, \emph{Umbundu}, \emph{Kikongo} e \emph{Fon} restringe o componente afro-brasileiro do invent\'ario ao \emph{Yoruba} ($3.233$ lemas) e ao \emph{Ewe} ($418$ lemas). Como a arquitetura opera de forma modular sobre IPA + glosa, a inclus\~ao futura de dicion\'arios hist\'oricos digitalizados de \'Africa Central demanda apenas a ingest\~ao de novo CSV em \texttt{TARGET\_LANGUAGES}.
+  \item \textbf{L\'inguas africanas ausentes no Kaikki.org:} A indisponibilidade por HTTP 404 de \emph{Kimbundu}, \emph{Umbundu}, \emph{Kikongo/Kongo}, \emph{Chokwe} e \emph{Fon} nos \emph{dumps} dedicados do Kaikki.org --- reflexo da baixa cobertura na Wiktionary em ingl\^es ($2$ p\'aginas em \emph{Chokwe}, $34$ em \emph{Fon}, $76$ em \emph{Umbundu}, $144$ em \emph{Kimbundu} e $357$ em \emph{Kongo}) e de registros escassos em \emph{PanLex} ($43$--$518$ linhas) --- restringe o componente afro-brasileiro do invent\'ario ao \emph{Yoruba} ($3.233$ lemas) e ao \emph{Ewe} ($418$ lemas). Embora l\'exicos bil\'ingues do \emph{GATITOS/SMOL} existam para \emph{Fon} e \emph{Kikongo} ($\sim 4\text{k}$ entradas), \emph{Kimbundu}, \emph{Umbundu} e \emph{Chokwe} ainda carecem de bases estruturadas abertas com glosas em ingl\^es; como a arquitetura opera de forma modular sobre IPA + glosa, a inclus\~ao futura dessas fontes ou de dicion\'arios hist\'oricos digitalizados demanda apenas a ingest\~ao de novo CSV em \texttt{TARGET\_LANGUAGES}.
   \item \textbf{Trade-off entre \texttt{Features-Only} e \texttt{Self-Attention + Fused}:} Com 374 consultas de treino, a redu\c{c}\~ao de vari\^ancia do modelo puramente tabular (\texttt{Acc@1 = 38,71\%} no teste) sugere explorar adapta\c{c}\~ao com perda contrastiva diretamente nas 26 \emph{features} e \emph{self-attention} sobre as dimens\~oes escalares sem proje\c{c}\~ao sem\^antica densa de 1536 dimens\~oes.
 \end{enumerate}
 
