@@ -1,0 +1,11 @@
+metodo,total,lang_acc_at_1,lang_acc_at_5,lang_acc_at_10,etymon_recall_at_1,etymon_recall_at_5,etymon_recall_at_10,etymon_pool_oracle,mrr,macro_f1
+1. Random Baseline,99,0.0707,0.0707,0.0707,0.0,0.0,0.0,0.0,0.0,0.0693
+2. Ortográfico Puro (Levenshtein),99,0.202,0.6869,0.8081,0.1515,0.5152,0.6364,0.8586,0.3054,0.1214
+3. Fonético Puro (PanPhon 26-dim),99,0.1919,0.5152,0.5859,0.0808,0.1818,0.1919,0.8586,0.1308,0.0924
+4. Semântico Puro (E5 Definições),99,0.2121,0.5758,0.8081,0.1212,0.3636,0.5051,0.8586,0.2372,0.1949
+5. Legado (Top-10 Global + XLM-R Palavra),99,0.2222,0.4747,0.6162,0.101,0.1616,0.1919,0.1919,0.1235,0.1719
+6. PanPhon Estratificado + XLM-R Centrado,99,0.1717,0.5253,0.6667,0.1111,0.2626,0.3232,0.8586,0.189,0.1139
+7. Score Combinado Calibrado (0.7/0.35/0.15),99,0.202,0.7071,0.8586,0.1616,0.5859,0.6566,0.8586,0.3257,0.1242
+8. Reranker Neural PyTorch (Features-Only),99,0.2727,0.7677,0.9293,0.2323,0.6566,0.7778,0.8586,0.4071,0.1613
+9. Reranker Neural PyTorch (Fused Cross-Modal),99,0.2323,0.7576,0.9091,0.202,0.6768,0.7879,0.8586,0.3905,0.1344
+10. Reranker Neural PyTorch (Self-Attention + Fused),99,0.2727,0.7879,0.9091,0.2121,0.7071,0.798,0.8586,0.3979,0.1847

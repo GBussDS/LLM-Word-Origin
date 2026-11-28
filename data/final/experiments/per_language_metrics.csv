@@ -1,0 +1,101 @@
+metodo,lingua,suporte,precision,recall_acc1,f1,etymon_r1
+1. Random Baseline,Arabic,6,0.1111,0.1667,0.1333,0.0
+1. Random Baseline,Dutch,1,0.0,0.0,0.0,0.0
+1. Random Baseline,English,12,0.0,0.0,0.0,0.0
+1. Random Baseline,French,21,0.2222,0.0952,0.1333,0.0
+1. Random Baseline,German,3,0.1,0.3333,0.1538,0.0
+1. Random Baseline,Italian,10,0.1429,0.1,0.1176,0.0
+1. Random Baseline,Latin,24,0.25,0.0417,0.0714,0.0
+1. Random Baseline,Old Tupi,4,0.0,0.0,0.0,0.0
+1. Random Baseline,Spanish,17,0.1429,0.0588,0.0833,0.0
+1. Random Baseline,Yoruba,1,0.0,0.0,0.0,0.0
+2. Ortográfico Puro (Levenshtein),Arabic,6,0.0,0.0,0.0,0.0
+2. Ortográfico Puro (Levenshtein),Dutch,1,0.0,0.0,0.0,0.0
+2. Ortográfico Puro (Levenshtein),English,12,0.25,0.1667,0.2,0.0
+2. Ortográfico Puro (Levenshtein),French,21,0.3,0.1429,0.1935,0.1429
+2. Ortográfico Puro (Levenshtein),German,3,0.0,0.0,0.0,0.0
+2. Ortográfico Puro (Levenshtein),Italian,10,0.0909,0.1,0.0952,0.1
+2. Ortográfico Puro (Levenshtein),Latin,24,0.0,0.0,0.0,0.0
+2. Ortográfico Puro (Levenshtein),Old Tupi,4,1.0,0.25,0.4,0.0
+2. Ortográfico Puro (Levenshtein),Spanish,17,0.2063,0.7647,0.325,0.6471
+2. Ortográfico Puro (Levenshtein),Yoruba,1,0.0,0.0,0.0,0.0
+3. Fonético Puro (PanPhon 26-dim),Arabic,6,0.1667,0.1667,0.1667,0.0
+3. Fonético Puro (PanPhon 26-dim),Dutch,1,0.0,0.0,0.0,0.0
+3. Fonético Puro (PanPhon 26-dim),English,12,0.0,0.0,0.0,0.0
+3. Fonético Puro (PanPhon 26-dim),French,21,0.2381,0.2381,0.2381,0.0476
+3. Fonético Puro (PanPhon 26-dim),German,3,0.0,0.0,0.0,0.0
+3. Fonético Puro (PanPhon 26-dim),Italian,10,0.0,0.0,0.0,0.0
+3. Fonético Puro (PanPhon 26-dim),Latin,24,0.3333,0.0833,0.1333,0.0417
+3. Fonético Puro (PanPhon 26-dim),Old Tupi,4,0.0,0.0,0.0,0.0
+3. Fonético Puro (PanPhon 26-dim),Spanish,17,0.275,0.6471,0.386,0.3529
+3. Fonético Puro (PanPhon 26-dim),Yoruba,1,0.0,0.0,0.0,0.0
+4. Semântico Puro (E5 Definições),Arabic,6,0.3333,0.1667,0.2222,0.0
+4. Semântico Puro (E5 Definições),Dutch,1,0.0,0.0,0.0,0.0
+4. Semântico Puro (E5 Definições),English,12,0.1429,0.1667,0.1538,0.0833
+4. Semântico Puro (E5 Definições),French,21,0.125,0.0952,0.1081,0.0952
+4. Semântico Puro (E5 Definições),German,3,0.0,0.0,0.0,0.0
+4. Semântico Puro (E5 Definições),Italian,10,0.4545,0.5,0.4762,0.2
+4. Semântico Puro (E5 Definições),Latin,24,0.5,0.0417,0.0769,0.0
+4. Semântico Puro (E5 Definições),Old Tupi,4,0.6667,0.5,0.5714,0.0
+4. Semântico Puro (E5 Definições),Spanish,17,0.2667,0.4706,0.3404,0.4118
+4. Semântico Puro (E5 Definições),Yoruba,1,0.0,0.0,0.0,0.0
+5. Legado (Top-10 Global + XLM-R Palavra),Arabic,6,1.0,0.1667,0.2857,0.0
+5. Legado (Top-10 Global + XLM-R Palavra),Dutch,1,0.0,0.0,0.0,0.0
+5. Legado (Top-10 Global + XLM-R Palavra),English,12,0.3333,0.3333,0.3333,0.0833
+5. Legado (Top-10 Global + XLM-R Palavra),French,21,0.2,0.2381,0.2174,0.0952
+5. Legado (Top-10 Global + XLM-R Palavra),German,3,0.0,0.0,0.0,0.0
+5. Legado (Top-10 Global + XLM-R Palavra),Italian,10,0.0667,0.1,0.08,0.0
+5. Legado (Top-10 Global + XLM-R Palavra),Latin,24,0.2,0.0417,0.069,0.0417
+5. Legado (Top-10 Global + XLM-R Palavra),Old Tupi,4,1.0,0.25,0.4,0.0
+5. Legado (Top-10 Global + XLM-R Palavra),Spanish,17,0.2432,0.5294,0.3333,0.3529
+5. Legado (Top-10 Global + XLM-R Palavra),Yoruba,1,0.0,0.0,0.0,0.0
+6. PanPhon Estratificado + XLM-R Centrado,Arabic,6,0.0,0.0,0.0,0.0
+6. PanPhon Estratificado + XLM-R Centrado,Dutch,1,0.0,0.0,0.0,0.0
+6. PanPhon Estratificado + XLM-R Centrado,English,12,0.1667,0.0833,0.1111,0.0
+6. PanPhon Estratificado + XLM-R Centrado,French,21,0.2143,0.1429,0.1714,0.1429
+6. PanPhon Estratificado + XLM-R Centrado,German,3,0.0,0.0,0.0,0.0
+6. PanPhon Estratificado + XLM-R Centrado,Italian,10,0.0625,0.1,0.0769,0.0
+6. PanPhon Estratificado + XLM-R Centrado,Latin,24,1.0,0.0833,0.1538,0.0
+6. PanPhon Estratificado + XLM-R Centrado,Old Tupi,4,0.3333,0.25,0.2857,0.25
+6. PanPhon Estratificado + XLM-R Centrado,Spanish,17,0.25,0.5294,0.3396,0.4118
+6. PanPhon Estratificado + XLM-R Centrado,Yoruba,1,0.0,0.0,0.0,0.0
+7. Score Combinado Calibrado (0.7/0.35/0.15),Arabic,6,0.1429,0.1667,0.1538,0.0
+7. Score Combinado Calibrado (0.7/0.35/0.15),Dutch,1,0.0,0.0,0.0,0.0
+7. Score Combinado Calibrado (0.7/0.35/0.15),English,12,0.0,0.0,0.0,0.0
+7. Score Combinado Calibrado (0.7/0.35/0.15),French,21,0.2667,0.1905,0.2222,0.1905
+7. Score Combinado Calibrado (0.7/0.35/0.15),German,3,0.0,0.0,0.0,0.0
+7. Score Combinado Calibrado (0.7/0.35/0.15),Italian,10,0.1111,0.1,0.1053,0.1
+7. Score Combinado Calibrado (0.7/0.35/0.15),Latin,24,0.0,0.0,0.0,0.0
+7. Score Combinado Calibrado (0.7/0.35/0.15),Old Tupi,4,1.0,0.25,0.4,0.0
+7. Score Combinado Calibrado (0.7/0.35/0.15),Spanish,17,0.2364,0.7647,0.3611,0.6471
+7. Score Combinado Calibrado (0.7/0.35/0.15),Yoruba,1,0.0,0.0,0.0,0.0
+8. Reranker Neural PyTorch (Features-Only),Arabic,6,0.1667,0.1667,0.1667,0.0
+8. Reranker Neural PyTorch (Features-Only),Dutch,1,0.0,0.0,0.0,0.0
+8. Reranker Neural PyTorch (Features-Only),English,12,0.2353,0.3333,0.2759,0.25
+8. Reranker Neural PyTorch (Features-Only),French,21,0.3,0.1429,0.1935,0.1429
+8. Reranker Neural PyTorch (Features-Only),German,3,0.0,0.0,0.0,0.0
+8. Reranker Neural PyTorch (Features-Only),Italian,10,0.2,0.3,0.24,0.3
+8. Reranker Neural PyTorch (Features-Only),Latin,24,0.6667,0.1667,0.2667,0.125
+8. Reranker Neural PyTorch (Features-Only),Old Tupi,4,0.0,0.0,0.0,0.0
+8. Reranker Neural PyTorch (Features-Only),Spanish,17,0.3529,0.7059,0.4706,0.6471
+8. Reranker Neural PyTorch (Features-Only),Yoruba,1,0.0,0.0,0.0,0.0
+9. Reranker Neural PyTorch (Fused Cross-Modal),Arabic,6,0.1429,0.1667,0.1538,0.0
+9. Reranker Neural PyTorch (Fused Cross-Modal),Dutch,1,0.0,0.0,0.0,0.0
+9. Reranker Neural PyTorch (Fused Cross-Modal),English,12,0.0952,0.1667,0.1212,0.0833
+9. Reranker Neural PyTorch (Fused Cross-Modal),French,21,0.3529,0.2857,0.3158,0.2857
+9. Reranker Neural PyTorch (Fused Cross-Modal),German,3,0.0,0.0,0.0,0.0
+9. Reranker Neural PyTorch (Fused Cross-Modal),Italian,10,0.1538,0.2,0.1739,0.2
+9. Reranker Neural PyTorch (Fused Cross-Modal),Latin,24,0.375,0.125,0.1875,0.125
+9. Reranker Neural PyTorch (Fused Cross-Modal),Old Tupi,4,0.0,0.0,0.0,0.0
+9. Reranker Neural PyTorch (Fused Cross-Modal),Spanish,17,0.3103,0.5294,0.3913,0.4706
+9. Reranker Neural PyTorch (Fused Cross-Modal),Yoruba,1,0.0,0.0,0.0,0.0
+10. Reranker Neural PyTorch (Self-Attention + Fused),Arabic,6,0.1,0.1667,0.125,0.0
+10. Reranker Neural PyTorch (Self-Attention + Fused),Dutch,1,0.0,0.0,0.0,0.0
+10. Reranker Neural PyTorch (Self-Attention + Fused),English,12,0.0667,0.0833,0.0741,0.0
+10. Reranker Neural PyTorch (Self-Attention + Fused),French,21,0.3333,0.2381,0.2778,0.1905
+10. Reranker Neural PyTorch (Self-Attention + Fused),German,3,0.25,0.3333,0.2857,0.3333
+10. Reranker Neural PyTorch (Self-Attention + Fused),Italian,10,0.3333,0.5,0.4,0.5
+10. Reranker Neural PyTorch (Self-Attention + Fused),Latin,24,0.5,0.1667,0.25,0.125
+10. Reranker Neural PyTorch (Self-Attention + Fused),Old Tupi,4,0.0,0.0,0.0,0.0
+10. Reranker Neural PyTorch (Self-Attention + Fused),Spanish,17,0.3448,0.5882,0.4348,0.4706
+10. Reranker Neural PyTorch (Self-Attention + Fused),Yoruba,1,0.0,0.0,0.0,0.0
