@@ -1,41 +1,32 @@
-\documentclass{article}
+\documentclass[11pt]{article}
 
-% Usa o estilo NeurIPS 2026 quando presente no Overleaf ou geometry como fallback standalone
 \IfFileExists{neurips_2026.sty}{%
   \usepackage[preprint]{neurips_2026}%
   \newcommand{\AuthorBreak}{\And}%
 }{%
-  \usepackage[a4paper,margin=2.2cm]{geometry}%
+  \usepackage[a4paper,hmargin=2.25cm,top=2.0cm,bottom=2.1cm]{geometry}%
   \newcommand{\AuthorBreak}{\and}%
 }
 
-\usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage[colorlinks=true,linkcolor=blue!55!black,citecolor=teal!60!black,urlcolor=blue!55!black]{hyperref}
-\usepackage{url}
-\usepackage{booktabs}
-\usepackage{amsfonts}
-\usepackage{amsmath}
-\usepackage{amssymb}
-\usepackage{nicefrac}
+\usepackage[utf8]{inputenc}
+\usepackage[brazilian]{babel}
+\usepackage{lmodern}
 \usepackage[protrusion=true,expansion=false]{microtype}
-\usepackage{xcolor}
+\usepackage{amsmath,amsfonts,booktabs,tabularx}
 \usepackage{graphicx}
-\graphicspath{{../}{./}}
-\usepackage{float}
-\usepackage{longtable}
-\usepackage{multirow}
+\graphicspath{{../data/final/}{data/final/}}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
-
-\title{Descoberta Autom\'atica de Origens Etimol\'ogicas do Portugu\^es via Recupera\c{c}\~ao Fon\'etico-Lexical, Embeddings Contrastivos e Reranker Neural Cross-Modal com Self-Attention}
-
-\author{%
-  Guilherme Buss%
-  \AuthorBreak
-  Lu\'is Felipe Marciano%
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{
+  pdftitle={Deep learning na busca pela origem de palavras do português},
+  pdfauthor={Guilherme Buss e Luís Felipe Marciano},
+  pdflang={pt-BR}
 }
 
+\title{Deep learning na busca pela origem de palavras do português}
+\author{Guilherme Buss \AuthorBreak Luís Felipe Marciano}
 \date{2026}
 
 \begin{document}
@@ -43,476 +34,221 @@
 \maketitle
 
 \begin{abstract}
-A l\'ingua portuguesa re\'une centenas de voc\'abulos cuja etimologia permanece classificada como ``desconhecida'', ``obscura'' ou ``incerta'' nos principais repert\'orios lexicogr\'aficos, refletindo uma trajet\'oria de contatos m\'ultiplos com o latim vulgar, o \'arabe andalusino, l\'inguas rom\^anicas e germ\^anicas, l\'inguas africanas e o tupi antigo. Este relat\'orio apresenta o projeto, a auditoria experimental iterativa e os resultados finais de um \emph{pipeline} multimodal em tr\^es est\'agios para descoberta etimol\'ogica computacional sobre dados do projeto Kaikki.org/Wiktionary: (i) recupera\c{c}\~ao estratificada por l\'ingua em duas fases combinando poda multi-vis\~ao (classes de Dolgopolsky, esqueleto consonantal, remo\c{c}\~ao do artigo \emph{al-} \'arabe, distância ortogr\'afica de radical, unifica\c{c}\~ao de africadas e \'indice invertido lexical de glosas) com dist\^ancia articulat\'oria exata de 26 dimens\~oes via \emph{PanPhon} --- elevando o \emph{oracle recall} do conjunto candidato de $22{,}8\%$ para \textbf{$80{,}65\%$} (com salto de $10{,}0\%$ para $44{,}4\%$ em \'Arabe); (ii) codifica\c{c}\~ao sem\^antica contrastiva de glosas em ingl\^es via encoder unificado (\texttt{intfloat/multilingual-e5-base}), eliminando o colapso isotr\'opico de \texttt{xlm-roberta-base} ($\cos_{\text{rand}} = 0{,}9914 \rightarrow \mu_{\text{E5}} = 0{,}8302$), removendo o vi\'es entre fam\'ilias de encoders e viabilizando l\'inguas de baix\'issimo recurso sem pr\'e-treino em LLMs, como o Tupi Antigo; e (iii) um reranker neural \emph{listwise} em PyTorch (\texttt{EtymologyRerankerNet}) com 26 \emph{features} tabulares sem identidade de l\'ingua, bloco residual de \emph{Cross-Candidate Self-Attention}, proje\c{c}\~ao sem\^antica \emph{low-rank} e calibrador log\'istico 6D em \emph{ensemble} de 3 sementes. Em avalia\c{c}\~ao cega (\emph{holdout test}, $n = 124$) e 60 controles negativos fora do invent\'ario, o modelo selecionado em valida\c{c}\~ao (\texttt{Self-Attention + Fused}, $\mathrm{val\_score} = 0{,}4030$) alcan\c{c}a $34{,}68\%$ de \emph{Lang Acc@1}, $88{,}71\%$ de \emph{Lang Acc@10}, $64{,}52\%$ de \emph{Etymon R@5}, $74{,}19\%$ de \emph{Etymon R@10} e $\mathrm{MRR} = 0{,}4284$, enquanto a variante \texttt{Features-Only} atinge $38{,}71\%$ de \emph{Lang Acc@1}, $34{,}68\%$ de \emph{Etymon R@1} e $\mathrm{MRR} = 0{,}4791$ --- ganhos de $3{,}9\times$ a $4{,}3\times$ no MRR sobre o \emph{pipeline} legado ($0{,}1104$). Aplicado a 592 voc\'abulos portugueses de origem obscura em 11 l\'inguas ativas, o sistema produz um cat\'alogo calibrado com 262 hip\'oteses de alta confian\c{c}a, 35 testes automatizados aprovados e painel interativo reproduz\'ivel.
+Para uma palavra portuguesa de origem incerta, que pistas justificam investigar uma forma estrangeira antes de outra? Construímos um sistema que procura candidatas em 11 línguas, compara suas definições e aprende a ordená-las a partir de etimologias registradas no Wiktionary. Em 99 palavras reservadas para teste, a busca incluiu o étimo de referência em 85 listas. A rede selecionada colocou esse étimo em primeiro lugar em 20 casos e entre as cinco primeiras sugestões em 67. Aplicamos o sistema a 596 palavras de origem incerta ou desconhecida. Os resultados mostram onde a busca encurta o trabalho de investigação e onde palavras de som ou significado próximos continuam difíceis de distinguir.
 \end{abstract}
 
-\noindent\textbf{Palavras-chave:} Etimologia Computacional; Deep Learning Multimodal; PanPhon; Embeddings Contrastivos; Multilingual-E5; Cross-Candidate Self-Attention; Calibra\c{c}\~ao de Confian\c{c}a.
+\section{O problema e os dados}
 
-\newpage
-\tableofcontents
-\newpage
+Em português, \emph{risoto} lembra imediatamente \emph{risotto}. Para um sistema que consulta vários dicionários, há uma dificuldade a mais. Tanto o verbete italiano quanto o inglês oferecem a grafia \emph{risotto} e descrevem o mesmo prato. Identificar a forma parecida é apenas parte da tarefa. É preciso indicar também de qual língua ela teria passado ao português. No projeto, chamamos de \emph{étimo} essa forma de origem e investigamos o elo imediato da transmissão. Uma palavra pode ter chegado ao português por uma língua intermediária, mesmo quando sua história começa em outra.
 
-% ============================================================================
-\section{Introdu\c{c}\~ao}
-\label{sec:intro}
-% ============================================================================
+Usamos os dados do Kaikki.org, que distribui verbetes do Wiktionary extraídos pelo Wiktextract \cite{ylonen2022wiktextract}. Cada registro pode trazer a palavra, sua classe gramatical, definições em inglês, pronúncias e uma descrição da etimologia. Aproveitamos esses campos para construir três conjuntos com funções diferentes.
 
-A reconstru\c{c}\~ao etimol\'ogica constitui um dos problemas mais desafiadores da lingu\'istica hist\'orica porque exige conciliar, simultaneamente, regularidades de mudan\c{c}a sonora ao longo dos s\'eculos e plausibilidade sem\^antica entre o voc\'abulo moderno e seu \'etimo hist\'orico. No portugu\^es, sobretudo em sua variedade brasileira, esse cen\'ario \'e especialmente complexo devido \`a converg\^encia de m\'ultiplos estratos: uma base rom\^anica herdada do latim vulgar, contatos intensos com o espanhol, franc\^es, italiano, ingl\^es e neerland\^es, contribui\c{c}\~oes extensas do \'arabe andalusino durante o per\'iodo ib\'erico, empr\'estimos ind\'igenas do tronco tupi-guarani (tupi antigo) e empr\'estimos africanos de fam\'ilias nigero-congolesas (como iorub\'a e ewe). Consequentemente, dicion\'arios abrangentes como o Wiktionary registram centenas de palavras correntes ou regionais do portugu\^es com etiologia classificada como ``desconhecida'', ``obscura'' ou ``incerta''.
+\paragraph{Vocabulário de busca.} Reunimos 914.615 lemas de alemão, árabe, espanhol, francês, inglês, italiano, latim, neerlandês, ewe, iorubá e tupi antigo. Excluímos nomes próprios, expressões com espaços ou hífens, entradas sem definição e verbetes que só remetiam a uma flexão ou variante. Outro filtro verifica a direção dos empréstimos. Se o próprio verbete estrangeiro registra que a palavra veio do português, tratá-lo como possível fonte faria a busca percorrer o caminho ao contrário. Quando havia registros duplicados, demos preferência à pronúncia fornecida pelo dicionário. No tupi antigo, regras de conversão da grafia em som completaram transcrições ausentes. Ao todo, 355.438 lemas tinham transcrição fonética preenchida para a busca.
 
-A simples compara\c{c}\~ao autom\'atica baseada apenas em ortografia ou apenas em dist\^ancia fon\'etica falha diante de homofonias acidentais e desvios diacr\^onicos (por exemplo, palataliza\c{c}\~oes, met\'ateses, perda de vogais \'atonas ou incorpora\c{c}\~ao do artigo definido \'arabe \emph{al-}). Por outro lado, o uso direto de modelos de linguagem multil\'ingues (\emph{LLMs}/encoders como XLM-RoBERTa) sobre palavras isoladas sem contexto sofre de severa anisotropia geom\'etrica e exclui l\'inguas com pouco ou nenhum corpus de pr\'e-treino, como o tupi antigo.
+\paragraph{Palavras com resposta conhecida.} Extraímos 484 palavras portuguesas para as quais o primeiro marcador etimológico do verbete identifica uma língua e uma forma de origem. Dividimos os exemplos por língua entre treino (288), validação (97) e teste (99), mantendo cada palavra em uma única divisão. A amostragem deu preferência a étimos presentes no vocabulário pesquisável. Isso torna possível avaliar a ordenação, embora favoreça casos mais bem documentados que os encontrados na aplicação. Separamos ainda 60 palavras com origens externas ao inventário, entre elas grego antigo e japonês, para examinar a confiança quando a língua correta está fora do alcance da busca.
 
-\subsection{Pergunta de Pesquisa e Objetivos}
-Este trabalho investiga a seguinte pergunta de pesquisa:
-\begin{quote}
-\emph{Em que medida a combina\c{c}\~ao de recupera\c{c}\~ao estratificada fon\'etico-ortogr\'afica-lexical, embeddings contrastivos sobre glosas lexicogr\'aficas e um reranker neural com Cross-Candidate Self-Attention permite identificar, de forma calibrada e sem vi\'es de frequ\^encia de idioma, as origens etimol\'ogicas mais plaus\'iveis para palavras portuguesas de etimologia desconhecida --- inclusive em l\'inguas de baix\'issimo recurso?}
-\end{quote}
+\paragraph{Palavras a investigar.} Selecionamos 596 verbetes portugueses que indicam incerteza sobre a origem imediata. Uma indicação como «veio do espanhol, de origem anterior incerta» é motivo para excluir o verbete desse grupo, pois a passagem mais recente já está documentada. Todas as palavras selecionadas têm definição. Em 591 casos usamos a pronúncia do dicionário e, nos cinco restantes, uma aproximação por regras. Essa diferença importa porque uma pronúncia estimada também pode alterar a lista de candidatas.
 
-Para respond\^e-la, estabelecemos quatro objetivos verific\'aveis:
-\begin{enumerate}
-  \item Construir bases auditadas e livres de ru\'ido morfol\'ogico/causal a partir dos \emph{dumps} do Kaikki.org, bem como um \emph{benchmark} estratificado (\emph{train/val/test}) e controles negativos fora do invent\'ario;
-  \item Diagnosticar e eliminar falhas de engenharia e geometria vetorial (colis\~oes de cache no Windows, anisotropia em encoders mascarados e barreiras de escrita n\~ao latina como o \'arabe);
-  \item Treinar e comparar, em estudo de abla\c{c}\~ao rigoroso, modelos neurais \emph{listwise} em PyTorch contra baselines unimodais e heur\'isticos;
-  \item Gerar hip\'oteses etimol\'ogicas calibradas (com absten\c{c}\~ao explic\'avel) para o corpus de palavras desconhecidas do portugu\^es, acompanhadas de visualiza\c{c}\~oes, su\'ite de testes automatizados e painel interativo.
-\end{enumerate}
+\section{Da palavra à lista de candidatas}
 
-\subsection{Conex\~ao com os Temas da Disciplina e Principais Contribui\c{c}\~oes}
-O projeto dialoga diretamente com tr\^es eixos centrais de Deep Learning:
-\begin{itemize}
-  \item \textbf{Unlabeled Data (Aprendizado sobre Dados N\~ao Rotulados / Fracamente Supervisados):} extra\c{c}\~ao de sinais estruturais em quase um milh\~ao de verbetes lexicogr\'aficos n\~ao pareados etimologicamente e aplica\c{c}\~ao sobre um corpus-alvo genuinamente sem r\'otulos (592 palavras obscuras).
-  \item \textbf{Self-Attention e LLMs:} uso de representa\c{c}\~oes contrastivas densas (\texttt{intfloat/multilingual-e5-base}) sobre glosas lexicogr\'aficas aliado a um bloco de \emph{Cross-Candidate Self-Attention} (\texttt{nn.TransformerEncoderLayer}) que compara simultaneamente at\'e $\sim 330$ candidatas de uma consulta para desambiguar cognatos concorrentes.
-  \item \textbf{Domain Adaptation (Adapta\c{c}\~ao Cross-Modal e Cross-Lingue):} transfer\^encia de conhecimento articulat\'orio universal (\emph{PanPhon}) e sem\^antica normalizada via glosas em ingl\^es para l\'inguas ausentes dos grandes modelos de linguagem (como o Tupi Antigo) e para alfabetos distintos (escrita \'arabe).
-\end{itemize}
+A Figura~\ref{fig:metodo} resume o percurso de uma consulta. As decisões de busca e de ordenação têm consequências diferentes. Uma candidata que a busca deixou de fora já não pode ser recuperada pela rede. Uma candidata encontrada pode chegar ao fim da lista se houver outra com grafia ou definição mais próxima.
 
-Nossas principais contribui\c{c}\~oes resumem-se a: (1) identifica\c{c}\~ao emp\'irica e solu\c{c}\~ao da anisotropia do XLM-R ($\cos = 0{,}9914$) via E5 em glosas; (2) recupera\c{c}\~ao estratificada em quatro vis\~oes elevando o \emph{oracle recall} para $80{,}65\%$; (3) arquitetura \texttt{EtymologyRerankerNet} sem \emph{features} de idioma, com ganho de $3{,}9\times$--$4{,}3\times$ no MRR sobre a linha de base original; e (4) infraestrutura testada ($35$ testes unit\'arios e de integra\c{c}\~ao) e auditada ponta a ponta.
-
-% ============================================================================
-\section{Revis\~ao da Literatura}
-\label{sec:related}
-% ============================================================================
-
-A detec\c{c}\~ao computacional de parentesco e empr\'estimos lexicais apoia-se em duas frentes complementares --- alinhamento fonol\'ogico estrutural e representa\c{c}\~ao sem\^antica distribucional --- e em grandes recursos colaborativos estruturados.
-
-\textbf{Recursos Lexicogr\'aficos Estruturados.} Ylonen~\cite{ylonen2022wiktextract} introduziu o \emph{Wiktextract} (e sua distribui\c{c}\~ao p\'ublica \emph{Kaikki.org}), convertendo verbetes semi-estruturados do Wiktionary em registros JSONL contendo pron\'uncias em IPA, classes gramaticais (\emph{POS}), glosas em ingl\^es e \'arvores de \emph{templates} etimol\'ogicos. Embora essencial em escala, o dado bruto mistura lemas com milh\~oes de flex\~oes (\texttt{form\_of}), redirecionamentos (\texttt{alt\_of}) e reempr\'estimos modernos circulares, demandando filtragem causal espec\'ifica.
-
-\textbf{Compara\c{c}\~ao Fon\'etica e Classes Articulat\'orias.} Mortensen et al.~\cite{mortensen2016panphon} desenvolveram o \emph{PanPhon}, que mapeia cada segmento do Alfabeto Fon\'etico Internacional (IPA) para vetores tern\'arios em 26 tra\c{c}os articulat\'orios (\emph{syl, son, cons, cont, delrel, lat, nas, strid, voi, sg, cg, ant, cor, distr, lab, hi, lo, back, round, velaric, tense, long, hitone, lotone}, entre outros), permitindo calcular dist\^ancias de edi\c{c}\~ao fonol\'ogicas graduais e ponderadas. Complementarmente, List et al.~\cite{list2017potential} demonstraram o potencial da compara\c{c}\~ao autom\'atica de palavras usando redu\c{c}\~ao a classes consonantais amplas (como as classes de Dolgopolsky), oferecendo robustez contra altern\^ancias voc\'alicas diacr\^onicas na etapa de filtragem r\'apida.
-
-\textbf{Embeddings Multil\'ingues para Cognatos e Empr\'estimos.} Conneau et al.~\cite{conneau2020xlmr} propuseram o \emph{XLM-RoBERTa}, treinado via modelagem mascarada em 100 l\'inguas, posteriormente adaptado por Alabi et al.~\cite{alabi2022afroxlmr} (\emph{AfroXLMR}) para l\'inguas africanas e expandido por Adebara et al.~\cite{adebara2023serengeti} (\emph{SERENGETI}) para mais de 500 l\'inguas e dialetos da \'Africa. Na tarefa espec\'ifica de detec\c{c}\~ao de cognatos e empr\'estimos, Kanojia et al.~\cite{kanojia2020cognate} e Nath et al.~\cite{nath2022loanword} exploraram o uso de \emph{embeddings} contextuais multil\'ingues combinados a sinais ortogr\'aficos/fon\'eticos. Contudo, em contraste com esses estudos que pressup\~oem palavras inseridas em contexto frasal ou utilizam encoders distintos entre pares de l\'inguas, mostramos experimentalmente que encoders mascarados aplicados a palavras isoladas exibem forte anisotropia e deslocamento de escala entre modelos. Para contornar essa limita\c{c}\~ao, adotamos o modelo contrastivo \emph{Multilingual-E5} de Wang et al.~\cite{wang2024multilingual}, treinado em pares \emph{query--passage} com normaliza\c{c}\~ao cosseno calibrada, operando sobre as glosas em ingl\^es normalizadas pelo Kaikki.org.
-
-% ============================================================================
-\section{Engenharia de Dados e Constru\c{c}\~ao dos Datasets}
-\label{sec:data}
-% ============================================================================
-
-Todos os dados foram obtidos a partir dos \emph{dumps} JSONL do Kaikki.org~\cite{ylonen2022wiktextract} (Wiktionary em ingl\^es). A Figura~\ref{fig:pipeline} resume o fluxo de dados at\'e o dataset final, enquanto esta se\c{c}\~ao detalha os filtros causais, a cobertura lingu\'istica e o particionamento do \emph{benchmark}.
-
-\subsection{Limpeza Causal do Corpus Estrangeiro e Cobertura de L\'inguas}
-Na vers\~ao inicial, a extra\c{c}\~ao ing\^enua acumulava mais de $4{,}54$ milh\~oes de linhas dominadas por flex\~oes verbais, variantes gr\'aficas e entradas sem defini\c{c}\~ao. Para construir a base limpa (\texttt{data/processed/foreign\_words.csv}, implementada em \texttt{src/foreign\_dataset\_builder.py}), aplicamos cinco filtros estritos com \texttt{clean\_only=True}:
-\begin{enumerate}
-  \item \textbf{Remo\c{c}\~ao de flex\~oes e redirecionamentos (\texttt{\_is\_form\_of\_entry}):} descarta entradas cujos sentidos possuem \texttt{form\_of}, \texttt{form-of}, \texttt{alt\_of} ou \texttt{alt-of} (como ``\emph{alternative form of n\~apus}'');
-  \item \textbf{Filtragem gramatical e lexical:} remove afixos, letras, s\'imbolos, pontua\c{c}\~ao e contra\c{c}\~oes (\texttt{SKIP\_POS}), nomes pr\'oprios (\texttt{pos == "name"}) e locu\c{c}\~oes com espa\c{c}o ou h\'ifen;
-  \item \textbf{Exig\^encia de glosa sem\^antica:} exige ao menos uma defini\c{c}\~ao em ingl\^es v\'alida (concatenando at\'e 3 glosas \'unicas por entrada);
-  \item \textbf{Filtro causal anti-loop (\texttt{\_is\_borrowed\_from\_portuguese}):} identifica e descarta verbetes estrangeiros cujo primeiro \emph{template} etimol\'ogico indica empr\'estimo imediato \emph{do} portugu\^es (\texttt{args["2"] == "pt"} ou texto inicial ``\emph{borrowed/from Portuguese}''), eliminando centenas de loops circulares (como o ingl\^es moderno \emph{cacha\c{c}a}, \emph{farofa}, \emph{marimba} e \emph{dodo});
-  \item \textbf{Riqueza poliss\^emica e prioridade IPA:} registra \texttt{num\_senses} ($\ge 1$) e deduplica por lema priorizando a fonte de IPA (\texttt{kaikki} $>$ \texttt{epitran} $>$ \texttt{rule\_g2p}).
-\end{enumerate}
-
-Para l\'inguas sub-representadas com ortografia fortemente fon\^emica como o \textbf{Tupi Antigo} (\emph{Old Tupi}), implementamos um transdutor G2P determin\'istico (\texttt{\_rule\_based\_ipa\_foreign}) baseado na ortografia de Navarro/Wiktionary (mapeando d\'igrafos (\emph{nh} palatal, \emph{tx/ch} africadas, \emph{qu/gu}), vogais nasais \emph{\~{a}, \~{e}, \~\i{}, \~{o}, \~{u}, \~{y}} e oclusiva glotal), garantindo $100\%$ de cobertura IPA para todos os $961$ lemas limpos. Tentativas automatizadas de coleta para l\'inguas bantu/gbe adicionais (\emph{Kimbundu}, \emph{Umbundu}, \emph{Kikongo/Kongo}, \emph{Chokwe} e \emph{Fon}) retornaram HTTP 404 nos \emph{dumps} dedicados do Kaikki.org; ainda assim, suas regras G2P e mapeamentos permanecem extens\'iveis em \texttt{config.py}. A Tabela~\ref{tab:foreign_langs} apresenta o invent\'ario ativo consolidado de \textbf{912.341 lemas limpos} ($353.170$ com IPA v\'alido).
-
-\begin{table}[H]
-  \centering
-  \caption{Invent\'ario da base estrangeira limpa (\texttt{foreign\_words.csv}) ap\'os os filtros causais da Itera\c{c}\~ao 4.}
-  \label{tab:foreign_langs}
-  \begin{tabular}{llrrrc}
-    \toprule
-    L\'ingua & Fam\'ilia & Lemas Limpos & Com IPA V\'alido & \% IPA & Sentidos/Lema ($\mu$) \\
-    \midrule
-    \texttt{English}  & Germ\^anica      & 449.211 & 70.647 & 15,7\% & 1,32 \\
-    \texttt{Italian}  & Rom\^anica       & 127.724 & 45.991 & 36,0\% & 1,28 \\
-    \texttt{Spanish}  & Rom\^anica       & 83.525  & 58.719 & 70,3\% & 1,32 \\
-    \texttt{German}   & Germ\^anica      & 77.552  & 50.975 & 65,7\% & 1,30 \\
-    \texttt{French}   & Rom\^anica       & 64.764  & 47.716 & 73,7\% & 1,31 \\
-    \texttt{Dutch}    & Germ\^anica      & 51.418  & 36.849 & 71,7\% & 1,30 \\
-    \texttt{Latin}    & It\'alica / Base & 36.316  & 25.852 & 71,2\% & 1,60 \\
-    \texttt{Arabic}   & Sem\'itica       & 17.214  & 12.256 & 71,2\% & 2,10 \\
-    \texttt{Yoruba}   & N\'igero-Cong.   & 3.233   & 3.004  & 92,9\% & 1,35 \\
-    \texttt{Old Tupi} & Tupi             & 961     & 961    & 100,0\% & 1,73 \\
-    \texttt{Ewe}      & N\'igero-Cong.   & 418     & 200    & 47,8\% & 1,36 \\
-    \midrule
-    \textbf{Total}    & \textbf{11 l\'inguas} & \textbf{912.341} & \textbf{353.170} & \textbf{38,7\%} & --- \\
-    \bottomrule
-  \end{tabular}
-\end{table}
-
-\subsection{Corpus-Alvo em Portugu\^es e Benchmark Estratificado}
-A extra\c{c}\~ao estrita sobre \texttt{kaikki\_portuguese.jsonl} ($446.043$ registros brutos) via \texttt{src/data\_collection.py} (\texttt{--strict}) selecionou \textbf{592 lemas} de origem imediata desconhecida (\texttt{data/processed/pt\_unknown\_clean.csv}), exigindo aus\^encia de \emph{templates} de empr\'estimo conhecido no in\'icio da etimologia e excluindo 8 redirecionamentos \texttt{alt\_of} presentes na vers\~ao anterior. Todas as 592 palavras possuem defini\c{c}\~ao em ingl\^es e IPA (majoritariamente nativo do Kaikki, complementado pelo fallback G2P determin\'istico \texttt{\_rule\_based\_ipa\_pt} quando necess\'ario).
-
-Para avalia\c{c}\~ao supervisionada sem vi\'es, \texttt{src/build\_benchmark.py} extraiu pares documentados \texttt{(palavra\_pt, lingua\_origem\_real, etimo\_real)} com particionamento estratificado por idioma ($60\%$ treino / $20\%$ valida\c{c}\~ao / $20\%$ teste cego), totalizando \textbf{621 palavras conhecidas} (\texttt{train=374}, \texttt{val=123}, \texttt{test=124}) em 10 l\'inguas-fonte (Tabela~\ref{tab:benchmark_splits}), al\'em de \textbf{60 controles negativos} fora do invent\'ario (\emph{Ancient Greek} 45, \emph{Japanese} 7, \emph{Sanskrit} 5, \emph{Hebrew} 2, \emph{Russian} 1) para auditar a capacidade de absten\c{c}\~ao do calibrador.
-
-\begin{table}[H]
-  \centering
-  \caption{Distribui\c{c}\~ao estratificada do benchmark (\texttt{benchmark\_known\_origin.csv}) e cobertura real do \'etimo em \texttt{foreign\_words.csv}.}
-  \label{tab:benchmark_splits}
-  \begin{tabular}{lrrrrr}
-    \toprule
-    L\'ingua de Origem & Treino & Valida\c{c}\~ao & Teste & Total & \'Etimo no Dataset \\
-    \midrule
-    \texttt{Arabic}   & 29 & 9  & 9  & 47  & 47 (100,0\%) \\
-    \texttt{Dutch}    & 0  & 0  & 1  & 1   & 0 (0,0\%) \\
-    \texttt{English}  & 56 & 18 & 18 & 92  & 92 (100,0\%) \\
-    \texttt{French}   & 72 & 24 & 24 & 120 & 120 (100,0\%) \\
-    \texttt{German}   & 11 & 3  & 3  & 17  & 10 (58,8\%) \\
-    \texttt{Italian}  & 40 & 13 & 13 & 66  & 66 (100,0\%) \\
-    \texttt{Latin}    & 72 & 24 & 24 & 120 & 120 (100,0\%) \\
-    \texttt{Old Tupi} & 21 & 7  & 7  & 35  & 18 (51,4\%) \\
-    \texttt{Spanish}  & 72 & 24 & 24 & 120 & 120 (100,0\%) \\
-    \texttt{Yoruba}   & 1  & 1  & 1  & 3   & 2 (66,7\%) \\
-    \midrule
-    \textbf{Total}    & \textbf{374} & \textbf{123} & \textbf{124} & \textbf{621} & \textbf{595 (95,8\%)} \\
-    \bottomrule
-  \end{tabular}
-\end{table}
-
-% ============================================================================
-\section{Auditoria de Bugs e Evolu\c{c}\~ao Iterativa (Itera\c{c}\~oes 0 $\rightarrow$ 4)}
-\label{sec:audit}
-% ============================================================================
-
-O desenvolvimento seguiu um ciclo emp\'irico de diagn\'ostico, corre\c{c}\~ao e medi\c{c}\~ao ao longo de quatro itera\c{c}\~oes completas ap\'os a avalia\c{c}\~ao da vers\~ao inicial (Itera\c{c}\~ao 0). Cada gargalo descoberto em inspe\c{c}\~ao direta de c\'odigo e m\'etricas motivou modifica\c{c}\~oes arquiteturais espec\'ificas, sintetizadas na Tabela~\ref{tab:iterations}.
-
-\begin{table}[H]
-  \centering
-  \caption{Evolu\c{c}\~ao iterativa de diagn\'osticos, corre\c{c}\~oes e impacto mensurado no benchmark.}
-  \label{tab:iterations}
-  \resizebox{\textwidth}{!}{%
-  \begin{tabular}{lllcc}
-    \toprule
-    Itera\c{c}\~ao & Problema / Gargalo Diagnosticado & Solu\c{c}\~ao Implementada & Oracle Pool & MRR (Test) \\
-    \midrule
-    \textbf{Iter.\ 0 (Legado)} & Cache NTFS com colis\~ao de caixa; \texttt{use\_combined\_score} ignorado; anisotropia XLM-R ($\cos=0{,}991$); Top-10 global & Auditoria inicial + corre\c{c}\~ao de coleta, \texttt{conftest.py}, cache SHA-1 e categorias EN/PT & $\sim 17\%$ & $0{,}095$--$0{,}110$ \\
-    \textbf{Iter.\ 1} & Poda PanPhon pura ($K=10$/l\'ingua) perdia $77\%$ dos \'etimos por altera\c{c}\~oes voc\'alicas/sufixais & Busca estratificada + \texttt{multilingual-e5-base} em glosas + 1\textsuperscript{o} Reranker MLP & $22{,}8\%$ & $0{,}1626$ \\
-    \textbf{Iter.\ 2} & Baixa cobertura no filtro grosso; aus\^encia de vis\~ao radical/stem & Filtro multi-vis\~ao ($220$/l\'ingua, $K=25$) com Dolgopolsky + stem + poda \emph{al-} & $74{,}4\%$ & $0{,}4001$ \\
-    \textbf{Iter.\ 3} & Script \'arabe tinha \texttt{dist\_ortho=1.0}; MLP superajustava embedding 1536-d & Imputa\c{c}\~ao n\~ao latina; gargalo residual ($1536 \rightarrow 16$); ensemble 3 seeds; calibrador 5D & $74{,}4\%$ & $0{,}3921$ \\
-    \textbf{Iter.\ 4 (Final)} & Pool de \'Arabe em apenas $10\%$; africadas \texttt{d\^{ }Z}/\texttt{t\^{ }S} divididas; reempr\'estimos \texttt{pt}; redirecionamentos \texttt{alt\_of}; OOM em \texttt{spawn} & \'Indice invertido lexical de glosas ($K=30$, $260$ coarse), africadas unificadas, filtro causal PT/\texttt{alt\_of}, 26 features, \texttt{Self-Attention}, calibrador 6D e arrays compactos & \textbf{80,65\%} & \textbf{0,4284--0,4791} \\
-    \bottomrule
-  \end{tabular}}
-\end{table}
-
-Em particular, dois achados emp\'iricos merecem registro t\'ecnico detalhado:
-\begin{enumerate}
-  \item \textbf{Anisotropia e Vi\'es Cross-Modelo em Palavras Isoladas:} Medindo a similaridade cosseno entre pares aleat\'orios de palavras do corpus, obtivemos $\mu = 0{,}9914$ no \texttt{xlm-roberta-base} e $\mu = 0{,}9016$ no \texttt{Davlan/afro-xlmr-base}. Essa diferen\c{c}a de base ($\Delta \approx +0{,}09$) fazia candidatas europeias vencerem candidatas africanas independentemente do conte\'udo sem\^antico. Ao migrar para um \emph{encoder} contrastivo \'unico sobre glosas em ingl\^es (\texttt{multilingual-e5-base}), a distribui\c{c}\~ao passou a formar um sino bem espa\c{c}ado ($\mu = 0{,}8302$, mediana $0{,}8271$ no dataset final).
-  \item \textbf{Otimiza\c{c}\~ao de Mem\'oria no Windows (\texttt{spawn}):} Ao incorporar o \'indice invertido de glosas em $353.170$ lemas, a serializa\c{c}\~ao ing\^enua de \texttt{frozenset}s e listas de defini\c{c}\~oes para 4 processos paralelos provocava \texttt{MemoryError}. A separa\c{c}\~ao estrita entre metadados no processo pai e vetores num\'ericos compactos (\texttt{array('H')} para comprimentos de glosa e \texttt{array('I')} para \emph{postings}) no pool de 2 \emph{workers} reduziu o consumo de RAM em mais de uma ordem de grandeza, garantindo execu\c{c}\~ao est\'avel.
-\end{enumerate}
-
-% ============================================================================
-\section{Metodologia: Arquitetura Multimodal em 3 Est\'agios}
-\label{sec:method}
-% ============================================================================
-
-A Figura~\ref{fig:pipeline} ilustra a arquitetura completa em tr\^es est\'agios. Diferentemente de abordagens heur\'isticas, nenhuma identidade de l\'ingua ou indicador expl\'icito de escrita \'e passado ao reranker neural, obrigando-o a julgar cada candidata exclusivamente por compatibilidade fon\'etica, estrutural, morfossint\'atica e sem\^antica.
-
-\begin{figure}[H]
-  \centering
-  \begin{tikzpicture}[
-    node distance=0.85cm and 0.9cm,
-    box/.style={rectangle, rounded corners=4pt, draw=blue!55!black, fill=blue!5, thick, text width=13.2cm, align=left, inner sep=7pt, font=\small},
-    arrow/.style={-{Stealth[length=3mm]}, thick, blue!55!black}
-  ]
-    \node[box, fill=gray!8, draw=gray!60!black, text width=11cm, align=center] (input) {
-      \textbf{Entrada:} Palavra PT $w_{\mathrm{pt}}$, IPA normalizado $p_{\mathrm{pt}}$, Glosa EN $g_{\mathrm{pt}}$, POS
-    };
-    \node[box, below=0.55cm of input] (stage1) {
-      \textbf{Est\'agio 1 --- Recupera\c{c}\~ao Estratificada Multi-Vis\~ao (por l\'ingua, 11 l\'inguas):}\\
-      \textbullet\ \emph{1a. Poda R\'apida} ($260$/l\'ingua + cota lexical): IPA + Dolgopolsky + esqueleto consonantal + poda \emph{al-} + Levenshtein ortogr\'afico/stem + \'indice invertido de glosas.\\
-      \textbullet\ \emph{1b. Alinhamento Fino PanPhon 26-dim}: sele\c{c}\~ao diversa de $K=30$ candidatas/l\'ingua (40\% PanPhon, 30\% H\'ibrido, 10\% Grosso, 20\% Glosa Lexical) $\Rightarrow$ at\'e $330$ candidatas/consulta (\emph{Oracle} $= 80{,}65\%$).
-    };
-    \node[box, below=0.55cm of stage1] (stage2) {
-      \textbf{Est\'agio 2 --- Codifica\c{c}\~ao Sem\^antica Contrastiva (\texttt{intfloat/multilingual-e5-base}):}\\
-      \textbullet\ Codifica \texttt{query: }$g_{\mathrm{pt}}$ vs.\ \texttt{passage: }$g_f$ ($d=768$, normaliza\c{c}\~ao $L_2$) e pareamento palavra+glosa.\\
-      \textbullet\ Cache SHA-1 imune a NTFS + \emph{batching} FP16 ordenado por comprimento (GTX 1650).
-    };
-    \node[box, below=0.55cm of stage2] (stage3) {
-      \textbf{Est\'agio 3 --- Reranker Neural Cross-Modal (\texttt{EtymologyRerankerNet}) + Calibra\c{c}\~ao:}\\
-      \textbullet\ Ramo Tabular (26 \emph{features} sem ID de l\'ingua) + bloco residual \emph{Cross-Candidate Self-Attention} ($\alpha_{\mathrm{attn}}$).\\
-      \textbullet\ Ramo Sem\^antico \emph{Low-Rank} ($1536 \rightarrow 16$, dropout $0{,}45$, port\~ao $\alpha_{\mathrm{gate}}$) + Ensemble 3 seeds (\texttt{42,123,777}).\\
-      \textbullet\ \emph{Temperature Scaling} ($T=1{,}00$) + Calibrador Log\'istico 6D $\Rightarrow$ \textbf{Alta / M\'edia / Baixa (Incerta)}.
-    };
-    \draw[arrow] (input) -- (stage1);
-    \draw[arrow] (stage1) -- (stage2);
-    \draw[arrow] (stage2) -- (stage3);
-  \end{tikzpicture}
-  \caption{Arquitetura multimodal em tr\^es est\'agios implementada no sistema final.}
-  \label{fig:pipeline}
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  bloco/.style={draw=blue!48!black,fill=blue!4,rounded corners=2pt,
+    text width=.82\linewidth,align=left,inner sep=6pt,font=\small},
+  seta/.style={-{Stealth[length=2mm]},draw=blue!55!black,thick},
+  node distance=4mm]
+\node[bloco,fill=gray!9] (entrada) {\textbf{Consulta} \quad Palavra portuguesa, pronúncia, definição e classe gramatical.};
+\node[bloco,below=of entrada] (busca) {\textbf{1. Buscar em cada língua} \quad Som, grafia e termos das definições formam uma primeira lista. O alinhamento dos sons ajuda a selecionar até 30 candidatas por língua.};
+\node[bloco,below=of busca] (def) {\textbf{2. Comparar significados} \quad O modelo E5 representa as definições por vetores. Cada par recebe medidas de semelhança de sentido.};
+\node[bloco,below=of def] (rede) {\textbf{3. Ordenar as candidatas} \quad A rede treinada com origens conhecidas combina medidas linguísticas e vetores das definições para atribuir uma nota a cada candidata.};
+\node[bloco,fill=gray!9,below=of rede] (saida) {\textbf{Resultado} \quad Lista das dez primeiras sugestões e indicador de confiança para a língua da primeira colocada.};
+\draw[seta] (entrada)--(busca); \draw[seta] (busca)--(def);
+\draw[seta] (def)--(rede); \draw[seta] (rede)--(saida);
+\end{tikzpicture}
+\caption{Percurso de uma palavra no sistema usado para gerar as hipóteses finais. A busca pode fornecer até 330 candidatas para a comparação de significados.}
+\label{fig:metodo}
 \end{figure}
 
-\subsection{Est\'agio 1: Recupera\c{c}\~ao Estratificada Multi-Vis\~ao}
-Na normaliza\c{c}\~ao inicial (\texttt{normalize\_ipa}), delimitadores suprassegmentais s\~ao removidos e africadas comuns (\texttt{d\^{ }Z/dZ} e \texttt{t\^{ }S/tS}) s\~ao unificadas para seus c\'odigos unit\'arios no PanPhon antes da extra\c{c}\~ao de dois sum\'arios consonantais: um esqueleto amplo estilo Dolgopolsky (\texttt{V, P, T, S, K, M, N, R, J}) e um esqueleto puramente consonantal sem vogais (\texttt{ipa\_consonants\_only}).
+\subsection{Como procurar em dicionários de tamanhos diferentes}
 
-Para evitar que l\'inguas com centenas de milhares de entradas (como o ingl\^es) sufoquem l\'inguas de baixo recurso (como tupi antigo, iorub\'a e ewe), a busca \'e \textbf{estratificada por l\'ingua}. No filtro grosso (Est\'agio 1a), cada candidata estrangeira com diferen\c{c}a de comprimento compat\'ivel recebe um escore fon\'etico combinado:
-\begin{equation}
-s_{\mathrm{phon}}(p_{\mathrm{pt}}, p_f) = 0{,}55\, d_{\mathrm{edit}}(p_{\mathrm{pt}}, p_f) + 0{,}25\, d_{\mathrm{edit}}(\mathrm{skel}(p_{\mathrm{pt}}), \mathrm{skel}(p_f)) + 0{,}20\, d_{\mathrm{edit}}(\mathrm{cons}(p_{\mathrm{pt}}), \mathrm{cons}(p_f)),
-\end{equation}
-tomando-se o m\'inimo com a forma sem o prefixo inicial \emph{al-} (e assimila\c{c}\~oes \emph{aw-/ar-/as-/az-}) quando a l\'ingua candidata \'e o \'arabe. Em paralelo, um \'indice invertido de tokens lexicais de glosas (descartando \emph{stopwords} e termos com frequ\^encia documental $> \max(250, 3\%)$) recupera candidatas que compartilham termos definicionais via escore $0{,}50\,s_{\mathrm{phon}} + 0{,}50\,(1 - \mathrm{Jaccard})$, rompendo a barreira de transforma\c{c}\~oes fonol\'ogicas fortes.
+Uma busca que guarda as dez palavras de som mais próximo em uma única lista dá muitas oportunidades às línguas com mais registros. Só o inglês tem 71.049 entradas com transcrição, enquanto o ewe tem 201. Além disso, mudanças de terminação ou de uma vogal podem afastar uma boa candidata logo na primeira comparação. Dividimos a busca por língua e usamos mais de uma pista para montar a lista que passa à etapa seguinte.
 
-No Est\'agio 1b, a lista curta resultante (at\'e $260$ por l\'ingua mais cota lexical de at\'e $60$) \'e avaliada com a dist\^ancia exata em 26 tra\c{c}os do PanPhon~\cite{mortensen2016panphon}. Para escritas n\~ao latinas onde o dobramento ASCII resulta vazio ($f_{\mathrm{ascii}} = \emptyset$, caso do \'arabe), aplica-se imputa\c{c}\~ao fon\'etico-consonantal em vez da penalidade m\'axima $1{,}0$:
-\begin{equation}
-\tilde{d}_{\mathrm{ortho}}(w_{\mathrm{pt}}, w_f) =
-\begin{cases}
-d_{\mathrm{lev}}(\mathrm{stem}(w_{\mathrm{pt}}), \mathrm{stem}(w_f)), & \text{se } f_{\mathrm{ascii}} \neq \emptyset, \\
-0{,}5\, d_{\mathrm{panphon}}(p_{\mathrm{pt}}, p_f) + 0{,}5\, d_{\mathrm{cons}}(p_{\mathrm{pt}}, p_f), & \text{caso contr\'ario.}
-\end{cases}
-\label{eq:imput}
-\end{equation}
-Por fim, ret\^em-se $K=30$ candidatas por l\'ingua pela uni\~ao de quatro quotas complementares: PanPhon puro ($40\%$), escore h\'ibrido fon\'etico-radical ($30\%$), filtro grosso ($10\%$) e sobreposi\c{c}\~ao lexical de glosas ($20\%$).
+\paragraph{Triagem por som e grafia.} Retiramos do IPA marcas de acento e de separação silábica e uniformizamos grafias diferentes da mesma africada. Para duas sequências $a,b$, usamos a distância de edição $D(a,b)=\operatorname{Lev}(a,b)/\max(|a|,|b|,1)$. Ela é pequena quando poucas inserções, remoções ou substituições bastam para passar de uma sequência à outra. Calculamos $D$ sobre o IPA normalizado, sobre classes amplas de sons (esqueleto de Dolgopolsky) e sobre a sequência de consoantes. Na escrita, comparamos a palavra inteira e sua forma após a remoção de terminações frequentes. As notas da triagem são
+\begin{align*}
+d_{\mathrm{som}} &= 0{,}55D_{\mathrm{IPA}}+0{,}25D_{\mathrm{classes}}+0{,}20D_{\mathrm{cons}},\\
+d_{\mathrm{grafia}} &= 0{,}55D_{\mathrm{palavra}}+0{,}45D_{\mathrm{radical}}.
+\end{align*}
+A primeira comparação preserva detalhes da pronúncia, mas ainda pode reconhecer palavras cujas vogais mudaram. Na busca em árabe, também testamos a forma portuguesa sem um início compatível com o artigo \emph{al-} e conservamos a menor distância. Por língua, a triagem separa até 130 entradas por som e 130 por grafia. Quando a comparação escrita é inviável, a busca usa as 260 vagas para o som.
 
-\subsection{Est\'agio 2: Sem\^antica Contrastiva sobre Glosas}
-Para cada candidata selecionada, codificamos as glosas em ingl\^es com \texttt{intfloat/multilingual-e5-base}~\cite{wang2024multilingual} ($d=768$) usando prefixos assim\'etricos contrastivos (\texttt{query: } para o portugu\^es e \texttt{passage: } para a l\'ingua estrangeira), calculando \texttt{similaridade\_definicao} ($\mathbf{e}_{\mathrm{pt}}^\top \mathbf{e}_f$) e \texttt{similaridade\_palavra\_def} (com prefixo lexical). Como a compara\c{c}\~ao opera sobre as glosas normalizadas em ingl\^es no Kaikki, o mesmo espa\c{c}o m\'etrico aplica-se uniformemente a todas as 11 l\'inguas, incluindo o Tupi Antigo.
+\paragraph{Recuperação pela definição.} Um índice invertido associa termos das definições aos verbetes em que aparecem. Removemos palavras funcionais e restringimos o índice a termos presentes em até $\max(250,\,0{,}03N_\ell)$ verbetes, onde $N_\ell$ é o tamanho do vocabulário pesquisável da língua. Para cada par, o índice conta as coincidências informativas. Dividimos essa contagem pelo tamanho da união dos conjuntos de termos das definições, obtendo a medida de sobreposição $J$ usada na busca. A nota $0{,}5d_{\mathrm{som}}+0{,}5(1-J)$ pode acrescentar até 60 entradas à triagem. Essa via preserva uma candidata que perdeu posições pela pronúncia, mas compartilha um termo específico com a definição portuguesa.
 
-\subsection{Est\'agio 3: Reranker Neural (\texttt{EtymologyRerankerNet}) e Calibra\c{c}\~ao}
-Dada uma consulta $q$ com conjunto candidato $\mathcal{C}_q = \{c_1, \dots, c_K\}$, extra\'imos para cada candidata $i$ um vetor de \textbf{26 \emph{features} escalares} $\mathbf{x}_i \in \mathbb{R}^{26}$ (Tabela~\ref{tab:features}), padronizadas por m\'edia e desvio-padr\~ao calculados apenas no conjunto de treino, sem qualquer coluna identificadora de l\'ingua.
+\paragraph{Alinhamento fino.} Aplicamos o PanPhon \cite{mortensen2016panphon} à lista reduzida. A biblioteca representa cada segmento do IPA por traços articulatórios e usa esses traços no custo de substituição de um alinhamento de edição. Assim, trocar um som surdo por sua contraparte sonora custa menos que trocar segmentos que diferem em vários traços. A distância normalizada $d_{\mathrm{art}}$ divide o custo pelo comprimento da maior sequência de segmentos e limita o resultado a 1.
 
-\begin{table}[H]
-  \centering
-  \caption{Conjunto completo das 26 \emph{features} escalares de entrada do \texttt{EtymologyRerankerNet} (zero \emph{features} de ID de idioma).}
-  \label{tab:features}
-  \small
-  \begin{tabular}{lp{10.5cm}}
-    \toprule
-    Grupo & Features Inclu\'idas \\
-    \midrule
-    Fon\'etica e Estrutura (8) & \texttt{dist\_panphon\_norm}, \texttt{dist\_panphon\_weighted}, \texttt{dist\_prefix\_panphon}, \texttt{dist\_dolgo\_norm}, \texttt{dist\_cons\_norm}, \texttt{dist\_ortho\_norm} (imputada Eq.~\ref{eq:imput}), \texttt{dist\_ortho\_stem\_norm}, \texttt{len\_ratio} \\
-    Sem\^antica E5 e Lexical (4) & \texttt{sim\_def\_e5}, \texttt{sim\_word\_def\_e5}, \texttt{gloss\_jaccard}, \texttt{log\_num\_senses\_foreign} ($\log(1 + \mathrm{sentidos})$) \\
-    Contraste Intra-Consulta (11) & Z-scores relativos na consulta (\texttt{sim\_def\_z\_query}, \texttt{sim\_wd\_z\_query}, \texttt{dist\_panphon\_z\_query}, \texttt{dist\_ortho\_stem\_z\_query}, \texttt{dist\_cons\_z\_query}); lacunas para o melhor (\texttt{sim\_def\_gap\_from\_best}, \texttt{dist\_panphon\_gap\_from\_best}); percentis (\texttt{sim\_def\_rank\_pct}, \texttt{dist\_panphon\_rank\_pct}); contrastes locais no Top-5 (\texttt{sim\_def\_gap\_top5}, \texttt{dist\_panphon\_gap\_top5}) \\
-    Sinais Morfossint\'aticos (3) & \texttt{pos\_match}, \texttt{is\_exact\_homograph}, \texttt{is\_boilerplate\_def} \\
-    \bottomrule
-  \end{tabular}
+A lista final tem até 30 vagas por língua. Doze vêm do alinhamento articulatório, nove da nota híbrida $0{,}45d_{\mathrm{art}}+0{,}35D_{\mathrm{radical}}+0{,}20D_{\mathrm{cons}}$, três da triagem fonética e seis da combinação $0{,}45d_{\mathrm{art}}+0{,}55(1-J)$ entre verbetes com coincidência lexical. Cada via acrescenta candidatas ainda ausentes. Vagas restantes são preenchidas pela ordenação híbrida e depois pela fonética. Quando a conversão da escrita estrangeira para caracteres latinos produz uma cadeia vazia, usamos $(d_{\mathrm{art}}+D_{\mathrm{cons}})/2$ como aproximação da distância do radical. Isso evita atribuir automaticamente a distância máxima às palavras árabes por causa da escrita.
+
+\subsection{Como comparar significados entre as línguas}
+
+A proposta inicial usava o XLM-R \cite{conneau2020xlmr} e uma variante para línguas africanas para representar palavras isoladas. Nos diagnósticos do projeto, até pares aleatórios chegaram a uma similaridade média de aproximadamente 0,99 com o XLM-R. Notas tão próximas deixavam pouca margem para distinguir os sentidos. Os modelos também produziam valores em escalas diferentes, o que dificultava ordenar juntas as candidatas das várias línguas.
+
+Passamos a comparar as definições em inglês, disponíveis para os dois lados de cada par. Usamos o \emph{multilingual-e5-base} \cite{wang2024multilingual}, um modelo pré-treinado para aproximar consultas e trechos de texto relacionados. A definição do verbete português entra como consulta e a do verbete estrangeiro como trecho a recuperar. O E5 transforma cada texto em um vetor de 768 componentes. Depois de normalizar os vetores, seu produto escalar mede a proximidade dos sentidos. Calculamos essa medida tanto com as definições sozinhas quanto com a palavra acompanhada da definição. Isso permite, por exemplo, aproximar duas maneiras de descrever uma betoneira, \emph{cement mixer} e \emph{concrete mixer}. O mesmo procedimento serve para o tupi antigo porque o modelo lê a definição em inglês.
+
+O encoder permanece fixo. O texto português recebe o prefixo \texttt{query:} e a candidata, \texttt{passage:}. Para cada sequência de até 128 tokens, calculamos a média dos estados da última camada apenas nas posições válidas da máscara de atenção. Se $h_t$ é o estado de um token e $m_t$ sua máscara, a representação e a semelhança ficam
+\[
+v=\frac{\sum_t m_t h_t}{\sum_t m_t},\qquad e=\frac{v}{\|v\|_2},\qquad
+s_{\mathrm{def}}(q,c)=e_q^\top e_c.
+\]
+Essa normalização faz o produto escalar coincidir com o cosseno. A mesma operação sobre os textos que juntam palavra e definição gera uma segunda medida. Os vetores das definições também alimentam diretamente uma das variantes da rede, descrita a seguir.
+
+Como um verbete reaparece em muitas consultas, armazenamos os vetores para reutilização. A chave inclui o modelo e uma assinatura do texto original. Isso preserva a distinção entre maiúsculas e minúsculas mesmo em sistemas de arquivos que tratam os dois nomes como iguais. Os textos são agrupados por comprimento e processados em lotes. Na busca, o índice usa listas compactas, e os processos que calculam as distâncias recebem apenas os dados necessários. Essas escolhas reduziram o uso de memória durante a execução local.
+
+\section{Como a rede aprende a ordenar}
+
+O E5 fornece representações pré-treinadas. O componente que treinamos para a tarefa etimológica foi uma rede de reordenação em PyTorch. Cada exemplo de treino é uma palavra portuguesa com sua própria lista de candidatas. A resposta esperada é a posição do par que coincide com a língua e o étimo registrados, após normalizar marcas como acentos e sinais vocálicos. Das 288 consultas de treino, 239 continham esse par e puderam fornecer um exemplo supervisionado.
+
+\subsection{Representação de cada par}
+
+Para uma consulta $q$ com $K$ candidatas, a entrada numérica é uma matriz $X_q$ de dimensão $K\times26$. Cada linha descreve uma candidata. A Tabela~\ref{tab:sinais} registra as medidas usadas. A posição relativa ajuda a interpretar um valor absoluto. Uma definição pode ter cosseno alto com o verbete português e, mesmo assim, ficar abaixo de várias concorrentes na mesma consulta.
+
+\begin{table}[htbp]\centering\small
+\caption{Composição das 26 medidas. Os contrastes com as cinco melhores usam as posições obtidas pela similaridade das definições.}
+\label{tab:sinais}
+\begin{tabularx}{\linewidth}{@{}lrX@{}}\toprule
+Grupo & Nº & Medidas fornecidas à rede\\\midrule
+Som e grafia & 8 & Distâncias PanPhon simples, ponderada e no prefixo, distâncias entre classes de sons, consoantes, grafias e radicais, e razão entre comprimentos.\\
+Sentido e léxico & 4 & Cossenos de definição e de palavra com definição, sobreposição lexical e $\log(1+n)$ para o número de sentidos do verbete estrangeiro.\\
+Contexto da consulta & 11 & Cinco valores padronizados na lista, duas diferenças para o melhor valor, duas posições percentuais e duas diferenças para a média das cinco melhores (semântica e fonética).\\
+Indicadores & 3 & Mesma classe gramatical, mesma grafia normalizada e definição iniciada por fórmula remissiva, como «variante de».\\\bottomrule
+\end{tabularx}\end{table}
+
+Há duas normalizações. A primeira expressa quanto uma candidata se afasta da média de sua própria lista, por exemplo $(s_i-\bar s_q)/\max(\sigma_q,10^{-4})$. A segunda padroniza cada coluna de $X_q$ usando média e desvio-padrão calculados nas candidatas do conjunto de treino. Essas estatísticas são reutilizadas na validação, no teste e na aplicação. A língua identifica o alvo e define pesos no treinamento, mas não integra as 26 medidas.
+
+\subsection{Arquiteturas comparadas}
+
+\paragraph{Rede com medidas linguísticas.} Uma rede densa aplica as transformações $26\rightarrow64\rightarrow32\rightarrow1$ a cada linha. As duas camadas ocultas usam normalização de camada, ativação GELU e \emph{dropout} de 0,30 e 0,15. O escalar final $a_i$ é a nota da candidata $i$. Já há informação semântica nessa versão, pois os dois cossenos do E5 estão em $X_q$.
+
+\paragraph{Fusão com os vetores das definições.} Uma segunda via preserva quais componentes dos vetores diferem ou coincidem. Para os vetores $e_q,e_i$ de dimensão 768, a interação e a nota são
+\[
+u_i=\operatorname{concat}\bigl(|e_q-e_i|,\,e_q\odot e_i\bigr),\qquad
+z_i=a_i+\alpha\,g(u_i).
+\]
+O símbolo $\odot$ indica multiplicação componente a componente. A projeção $g$ reduz os 1.536 valores a 16 antes de produzir uma nota, com \emph{dropout} de 0,45 no ramo. O peso $\alpha$ começa em 0,10 e é aprendido junto com a rede. A projeção pequena limita quantos parâmetros precisam ser estimados a partir das 239 listas supervisionadas.
+
+\paragraph{Autoatenção entre candidatas.} Na terceira arquitetura, as linhas projetadas formam $H\in\mathbb{R}^{K\times64}$. Uma camada de Transformer com quatro cabeças de atenção e camada interna de 128 unidades processa as $K$ candidatas da mesma palavra. A saída $H+\gamma\,\mathrm{Transformer}(H)$ segue para a camada de 32 unidades, e o ramo de vetores continua contribuindo para a nota final. O peso residual $\gamma$ começa em 0,20. A diferença experimental é que uma candidata pode mudar de nota conforme a composição da lista, mesmo quando seus próprios som e significado permanecem iguais.
+
+\subsection{Otimização e escolha do modelo}
+
+Para treinar, transformamos as notas de uma lista em probabilidades por \emph{softmax}. Se $z_j$ é a nota da candidata $j$ e $y$ é a posição do étimo registrado, a perda para essa consulta é
+\[
+  -w_{\ell}\log\!\left(\frac{\exp(z_y)}{\sum_j \exp(z_j)}\right).
+\]
+A perda diminui quando a rede coloca mais probabilidade no étimo correto. O peso $w_{\ell}$ é inversamente proporcional à raiz quadrada do número de exemplos de treino da língua, dando mais peso a línguas com poucos exemplos. Cada variante foi treinada por 45 épocas, com AdamW, taxa inicial de $1{,}2\times10^{-3}$, decaimento cosseno da taxa e penalização de pesos de 0,05. Acumulamos o gradiente de 16 consultas por atualização e limitamos sua norma a 2. Repetimos o treino com as sementes 42, 123 e 777. Na inferência, as três redes pontuam a mesma lista e suas notas são promediadas antes do \emph{softmax}.
+
+Para cada semente, conservamos a época que maximiza $0{,}45\,\mathrm{MRR}+0{,}30\,\mathrm{Acc}_{\ell}+0{,}25\,\mathrm{F1}_{\mathrm{macro}}-0{,}10\,\mathcal L_{\mathrm{val}}$. A acurácia $\mathrm{Acc}_{\ell}$ considera a língua da primeira candidata. A perda de validação é a entropia cruzada média nas consultas com étimo recuperado, sem o peso por língua aplicado no treino. Na primeira semente do modelo com fusão, a época escolhida foi a 19. Daí até a época 45, a perda de treino caiu de 1,044 para 0,894 e a de validação subiu de 2,262 para 2,321. A Figura~\ref{fig:treino} mostra por que o menor erro de treino seria um critério ruim para escolher os pesos.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.96\linewidth]{reranker_training_curve.png}
+\caption{Histórico da semente 42 para a rede com fusão. À esquerda, perdas de treino e validação. À direita, métricas na validação para cada época dessa rede individual.}
+\label{fig:treino}\end{figure}
+
+Com os pesos de cada semente já escolhidos, comparamos as três arquiteturas pela média das notas de suas redes na validação. O critério deu 50\% de peso ao acerto da língua em primeiro lugar, 30\% ao macro-F1 e 20\% à posição do étimo medida pelo MRR. O macro-F1 calcula, para cada língua, o equilíbrio entre precisão e proporção de casos recuperados e depois dá o mesmo peso a cada língua. O MRR é a média do inverso da posição do étimo. Um acerto em primeiro contribui com 1, um em segundo com 0,5 e uma ausência com zero. A rede com medidas e vetores obteve o melhor resultado combinado na validação, com 35,1\% de acerto de língua, macro-F1 de 0,293 e MRR de 0,454. Sua nota composta foi 0,354, seguida pela rede com autoatenção (0,329) e pela rede apenas com medidas (0,296). Essa escolha antecedeu a avaliação no teste.
+
+\section{O que os experimentos mostraram}
+
+\subsection{Recuperar o étimo e acertar sua posição}
+
+Para cada consulta, procuramos na lista o primeiro par cuja língua e forma normalizada coincidem com o registro do dicionário. Se essa posição é $r_q$, o acerto de étimo entre os $k$ primeiros é $\mathbf{1}[r_q\leq k]$. Uma ausência recebe $r_q=\infty$. O acerto de língua em primeiro exige apenas que a língua da primeira candidata coincida com a registrada. Os arquivos \texttt{ablation\_results.csv} e \texttt{test\_predictions\_best.csv}, em \texttt{data/final/experiments/}, permitem conferir a comparação agregada e a posição do étimo para cada consulta de teste.
+
+Das 99 palavras de teste, 95 tinham o étimo registrado no vocabulário pesquisável. Para reproduzir a estratégia inicial, o avaliador tomou a união das listas por língua, ordenou-a pela distância fonética bruta e conservou as dez primeiras candidatas globais. Esse corte manteve o étimo em 19 casos. Com a busca ampliada por língua, ficou em 85. Dos 14 casos perdidos, quatro já estavam fora do vocabulário e dez se perderam durante a seleção. Esse resultado mede o efeito conjunto de ampliar a lista e mudar os critérios de busca. A comparação entre as três redes na Tabela~\ref{tab:resultados}, por sua vez, mantém a lista fixa e permite examinar a ordenação.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Desempenho no teste de 99 palavras. Os acertos de língua e de étimo são percentuais de consultas. MRR e macro-F1 variam de zero a um. Um acerto de étimo exige acertar também a língua.}
+\label{tab:resultados}
+\begin{tabularx}{\linewidth}{@{}Xrrrrr@{}}
+\toprule
+Método & Língua em 1º & Étimo em 1º & Étimo entre os 5 & MRR & Macro-F1 \\
+\midrule
+Sorteio de língua                    & 7,1 & 0,0 & 0,0 & 0,000 & 0,069 \\
+Distância ortográfica                & 20,2 & 15,2 & 51,5 & 0,305 & 0,121 \\
+Distância fonética (PanPhon)         & 19,2 & 8,1 & 18,2 & 0,131 & 0,092 \\
+Semelhança das definições (E5)       & 21,2 & 12,1 & 36,4 & 0,237 & 0,195 \\
+Dez candidatas globais e XLM-R       & 22,2 & 10,1 & 16,2 & 0,124 & 0,172 \\
+Busca por língua e XLM-R centrado    & 17,2 & 11,1 & 26,3 & 0,189 & 0,114 \\
+Combinação com pesos fixos           & 20,2 & 16,2 & 58,6 & 0,326 & 0,124 \\
+\midrule
+Rede com medidas linguísticas        & 27,3 & 23,2 & 65,7 & 0,407 & 0,161 \\
+Rede com medidas e vetores           & 23,2 & 20,2 & 67,7 & 0,391 & 0,134 \\
+Rede com medidas, vetores e autoatenção & 27,3 & 21,2 & 70,7 & 0,398 & 0,185 \\
+\bottomrule
+\end{tabularx}
 \end{table}
 
-Avaliamos tr\^es variantes neurais treinadas com perda \emph{listwise cross-entropy} ponderada por $w_{\ell} \propto 1/\sqrt{N_{\ell}}$ para evitar domin\^ancia de classes frequentes:
-\begin{equation}
-\mathcal{L}(q) = -w_{\ell_q} \log \frac{\exp(z_{y_q})}{\sum_{j=1}^{K} \exp(z_j)},
-\end{equation}
-onde $z_i$ \'e o \emph{logit} produzido por uma das arquiteturas:
-\begin{enumerate}
-  \item \textbf{\texttt{Features-Only} (MLP):} \texttt{Linear(26,64)} $\rightarrow$ \texttt{LayerNorm} $\rightarrow$ \texttt{GELU} $\rightarrow$ \texttt{Dropout(0.30)} $\rightarrow$ \texttt{Linear(64,32)} $\rightarrow$ \texttt{Linear(32,1)}.
-  \item \textbf{\texttt{Fused Cross-Modal}:} soma ao ramo tabular uma proje\c{c}\~ao \emph{low-rank} fortemente regularizada (\texttt{Dropout(0.45)} $\rightarrow$ \texttt{Linear(1536,16)} $\rightarrow$ \texttt{LayerNorm} $\rightarrow$ \texttt{GELU} $\rightarrow$ \texttt{Dropout(0.45)} $\rightarrow$ \texttt{Linear(16,1)}) sobre o vetor de intera\c{c}\~ao sem\^antica $\mathbf{u}_i = [\lvert \mathbf{e}_{\mathrm{pt}} - \mathbf{e}_{f,i} \rvert;\, \mathbf{e}_{\mathrm{pt}} \odot \mathbf{e}_{f,i}] \in \mathbb{R}^{1536}$, modulada pelo par\^ametro residual aprend\'ivel $\alpha_{\mathrm{gate}}$ (inicializado em $0{,}10$).
-  \item \textbf{\texttt{Self-Attention + Fused}:} insere ap\'os a proje\c{c}\~ao inicial $\mathbf{H} \in \mathbb{R}^{K \times 64}$ um bloco \texttt{nn.TransformerEncoderLayer} (\texttt{nhead=4}, \texttt{dim\_feedforward=128}, \emph{pre-norm}) conectado residualmente por $\gamma_{\mathrm{attn}}$ (inicializado em $0{,}20$):
-  \begin{equation}
-  \mathbf{H}' = \mathbf{H} + \gamma_{\mathrm{attn}}\,\mathrm{TransformerLayer}(\mathbf{H}), \qquad z_i = f_{\mathrm{out}}(\mathbf{h}'_i) + \alpha_{\mathrm{gate}}\, f_{\mathrm{emb}}(\mathbf{u}_i).
-  \end{equation}
-\end{enumerate}
+Na tabela, o sorteio escolhe apenas uma língua. A variante centrada ajusta os vetores das palavras isoladas em relação à média de cada modelo antes de compará-los. Entre os critérios isolados, a grafia colocou o étimo entre os cinco primeiros em 51,5\% dos casos. Parte do desafio, portanto, já se resolve contando diferenças entre letras. Uma combinação de som, grafia e significado, com pesos escolhidos na validação, chegou a 58,6\%. As três redes superaram esse resultado. A rede mais simples teve o melhor MRR e mais acertos de étimo em primeiro lugar. A rede com autoatenção recuperou mais étimos entre os cinco primeiros no teste. A arquitetura selecionada na validação recuperou 67 entre os cinco e 78 entre os dez. Em apenas 20 dos 99 casos colocou o par correto em primeiro lugar.
 
-Cada variante \'e treinada como um \emph{ensemble} de 3 sementes (\texttt{42, 123, 777}) por $45$ \'epocas com \texttt{AdamW} ($\mathrm{lr} = 1{,}2\times 10^{-3}$, \texttt{weight\_decay} $= 0{,}05$, acumula\c{c}\~ao a cada 16 consultas e decaimento cosseno). A sele\c{c}\~ao do melhor modelo ocorre exclusivamente em valida\c{c}\~ao pelo escore composto:
-\begin{equation}
-S_{\mathrm{val}} = 0{,}50\,\mathrm{LangAcc@1} + 0{,}30\,\mathrm{Macro\text{-}F1} + 0{,}20\,\mathrm{MRR}.
-\end{equation}
+\paragraph{O que acontece em uma consulta.} Para \emph{betoneira}, a rede selecionou em primeiro lugar o francês \emph{bétonnière}, em acordo com o registro de referência. Para \emph{risoto}, encontrou a grafia certa, mas colocou o verbete inglês de \emph{risotto} à frente do italiano, que ficou em segundo. O caso de \emph{açougue} foi diferente. O étimo registrado ficou fora da lista. A rede ainda acertou o árabe, ao escolher um termo cuja definição inclui «matadouro». Aqui, contar somente a língua como acerto esconderia a perda da palavra que se queria recuperar.
 
-Por fim, ajustamos em valida\c{c}\~ao a temperatura $T$ do \emph{softmax} e uma regress\~ao log\'istica 6D padronizada para estimar a probabilidade de acerto da predi\c{c}\~ao Top-1 a partir de $\mathbf{c} = [p_{\max}, \Delta z_{1,2}, \mathrm{sim}_{\mathrm{def}}, z_{\mathrm{Top10}}(\mathrm{sim}_{\mathrm{def}}), 1 - d_{\mathrm{panphon}}, -H_5]$, onde $\Delta z_{1,2}$ \'e a margem de logits, $z_{\mathrm{Top10}}$ mede a atipicidade sem\^antica local nas 10 melhores candidatas e $H_5$ \'e a entropia normalizada das Top-5 (removendo o antigo incentivo a hom\'ografos vazios). Os quantis em valida\c{c}\~ao definem os regimes \textbf{Alta} ($\ge \tau_{\mathrm{high}}$), \textbf{M\'edia} ($[\tau_{\mathrm{low}}, \tau_{\mathrm{high}})$) e \textbf{Baixa (Incerta)} ($< \tau_{\mathrm{low}}$).
+\paragraph{Em que etapa os acertos se perdem.} Das 85 listas de teste que continham o étimo, 67 o mantiveram entre as cinco primeiras posições e 20 o colocaram no topo. A taxa condicional nas cinco primeiras é, portanto, $67/85=78{,}8\%$. Para o sistema completo, o denominador volta a ser 99, o que dá $67/99=67{,}7\%$. Entre o inventário e a lista de cinco houve quatro perdas por ausência do vocabulário, dez na triagem e 18 na ordenação.
 
-% ============================================================================
-\section{Experimentos, Estudo de Abla\c{c}\~ao e Calibra\c{c}\~ao}
-\label{sec:experiments}
-% ============================================================================
+\begin{table}[htbp]\centering\small
+\caption{Cobertura e ordenação por língua de origem registrada. As quatro últimas colunas contam palavras do teste, com as previsões da rede com fusão.}
+\label{tab:linguas}
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Língua & Base rotulada & Teste & Étimo na lista & Entre os 5 & Em 1º\\\midrule
+Alemão & 14 & 3 & 2 & 2 & 0\\
+Árabe & 28 & 6 & 3 & 2 & 0\\
+Espanhol & 84 & 17 & 17 & 15 & 8\\
+Ewe & 0 & 0 & 0 & 0 & 0\\
+Francês & 107 & 21 & 20 & 14 & 6\\
+Inglês & 60 & 12 & 9 & 7 & 1\\
+Italiano & 48 & 10 & 9 & 9 & 2\\
+Iorubá & 2 & 1 & 1 & 0 & 0\\
+Latim & 120 & 24 & 22 & 16 & 3\\
+Neerlandês & 1 & 1 & 0 & 0 & 0\\
+Tupi antigo & 20 & 4 & 2 & 2 & 0\\\midrule
+Total & 484 & 99 & 85 & 67 & 20\\\bottomrule
+\end{tabular}\end{table}
 
-\subsection{Sele\c{c}\~ao em Valida\c{c}\~ao e Estudo de Abla\c{c}\~ao no Teste Cego ($n=124$)}
-No conjunto de valida\c{c}\~ao ($n=123$), os tr\^es ensembles obtiveram os seguintes escores compostos:
-\begin{itemize}
-  \item \texttt{Features-Only}: $S_{\mathrm{val}} = 0{,}3860$ (\texttt{Acc@1} $= 39{,}02\%$, \texttt{Macro-F1} $= 0{,}3146$, \texttt{MRR} $= 0{,}4824$, $T = 1{,}05$);
-  \item \texttt{Fused Cross-Modal}: $S_{\mathrm{val}} = 0{,}3924$ (\texttt{Acc@1} $= 39{,}84\%$, \texttt{Macro-F1} $= 0{,}3205$, \texttt{MRR} $= 0{,}4852$, $T = 1{,}05$);
-  \item \textbf{\texttt{Self-Attention + Fused} (Vencedor em Valida\c{c}\~ao):} \textbf{$S_{\mathrm{val}} = 0{,}4030$} (\texttt{Acc@1} $= 40{,}65\%$, \texttt{Macro-F1} $= 0{,}3411$, \texttt{MRR} $= 0{,}4871$, $T = 1{,}00$, $\tau_{\mathrm{high}} = 0{,}440$, $\tau_{\mathrm{low}} = 0{,}269$).
-\end{itemize}
+A Tabela~\ref{tab:linguas} mostra dois padrões. No árabe, metade dos seis étimos já estava ausente ao fim da triagem. No latim, a busca alcançou 22 dos 24 étimos, mas só três chegaram ao primeiro lugar. Esse segundo caso oferece mais espaço para melhorar a ordenação. As contagens de iorubá e neerlandês permitem examinar erros individuais, mas dão pouca informação sobre a taxa de acerto nessas línguas. Como as redes foram comparadas nas mesmas 99 palavras, a diferença entre 67 acertos entre os cinco primeiros com fusão e 70 com autoatenção corresponde a apenas três acertos líquidos. As médias publicadas, por si sós, não estabelecem que essa vantagem se repetiria em outra amostra.
 
-A Tabela~\ref{tab:ablation} consolida a compara\c{c}\~ao das 10 configura\c{c}\~oes experimentais sobre o split cego de teste ($n = 124$).
+\subsection{Até onde vai o indicador de confiança}
 
-\begin{table}[H]
-  \centering
-  \caption{Estudo de abla\c{c}\~ao completo no \emph{Holdout Test} ($n = 124$). Em negrito, o melhor resultado por m\'etrica.}
-  \label{tab:ablation}
-  \resizebox{\textwidth}{!}{%
-  \begin{tabular}{lccccccccc}
-    \toprule
-    Experimento / Modelo & Acc@1 & Acc@5 & Acc@10 & EtyR@1 & EtyR@5 & EtyR@10 & Oracle & MRR & Macro-F1 \\
-    \midrule
-    1. Random Baseline & 8,06\% & 8,06\% & 8,06\% & 0,00\% & 0,00\% & 0,00\% & 0,00\% & 0,0000 & 0,0671 \\
-    2. Ortogr\'afico Puro (Levenshtein) & 20,97\% & 63,71\% & 77,42\% & 18,55\% & 50,81\% & 62,90\% & 80,65\% & 0,3304 & 0,0917 \\
-    3. Fon\'etico Puro (PanPhon 26-dim) & 18,55\% & 52,42\% & 63,71\% & 5,65\% & 15,32\% & 17,74\% & 80,65\% & 0,1127 & 0,1513 \\
-    4. Sem\^antico Puro (E5 Defini\c{c}\~oes) & 20,16\% & 58,87\% & 75,81\% & 9,68\% & 33,06\% & 39,52\% & 80,65\% & 0,2018 & 0,1511 \\
-    5. Legado (Top-10 Global + XLM-R) & 18,55\% & 51,61\% & 62,90\% & 8,06\% & 14,52\% & 16,94\% & 16,94\% & 0,1104 & 0,1379 \\
-    6. PanPhon Estratificado + XLM-R Centr. & 20,97\% & 54,84\% & 67,74\% & 11,29\% & 29,84\% & 31,45\% & 80,65\% & 0,2050 & 0,1383 \\
-    7. Score Combinado Calibrado (\texttt{0.7/0.35/0.35}) & 22,58\% & 69,35\% & 80,65\% & 20,16\% & 54,03\% & 63,71\% & 80,65\% & 0,3460 & 0,1093 \\
-    \midrule
-    8. Reranker Neural (Features-Only) & \textbf{38,71\%} & \textbf{79,03\%} & 85,48\% & \textbf{34,68\%} & \textbf{66,94\%} & 71,77\% & 80,65\% & \textbf{0,4791} & \textbf{0,2811} \\
-    9. Reranker Neural (Fused Cross-Modal) & 34,68\% & 75,00\% & 87,10\% & 29,03\% & 63,71\% & 73,39\% & 80,65\% & 0,4342 & 0,2540 \\
-    10. Reranker Neural (Self-Attention + Fused) & 34,68\% & 75,81\% & \textbf{88,71\%} & 26,61\% & 64,52\% & \textbf{74,19\%} & 80,65\% & 0,4284 & 0,2457 \\
-    \bottomrule
-  \end{tabular}}
-\end{table}
+Uma lista sempre tem uma primeira colocada quando há candidatas, inclusive se a origem real estiver fora das 11 línguas. Para estimar a confiança nessa sugestão, ajustamos dois componentes na validação. Primeiro dividimos as notas médias por uma temperatura $T$ antes do \emph{softmax}. Escolhemos $T$ entre 75 valores de 0,3 a 4,0 pela menor perda nas consultas em que o étimo estava na lista. A temperatura selecionada para a rede com fusão foi 1,00.
 
-Todos os tr\^es modelos neurais superam com larga margem todas as linhas de base heur\'isticas e o \emph{pipeline} legado. Um resultado cient\'ifico relevante emerge da compara\c{c}\~ao entre os modelos 8 e 10: embora o \texttt{Self-Attention + Fused} lidere na valida\c{c}\~ao e alcance os maiores patamares em \textbf{Acc@10 ($88{,}71\%$)} e \textbf{Etymon R@10 ($74{,}19\%$)} no teste, o modelo \texttt{Features-Only} exibe melhor generaliza\c{c}\~ao Top-1 no teste cego ($\mathrm{LangAcc@1} = 38{,}71\%$, $\mathrm{Etymon R@1} = 34{,}68\%$, $\mathrm{MRR} = 0{,}4791$, $\mathrm{Macro\text{-}F1} = 0{,}2811$). Esse comportamento decorre do menor risco de sobreajuste da proje\c{c}\~ao de alta dimens\~ao ($1536$-d) quando o n\'umero de consultas de treino \'e reduzido ($n=374$), sugerindo que as 26 \emph{features} cross-modais desenhadas capturam quase toda a informa\c{c}\~ao discriminativa necess\'aria para o ranking inicial.
+Em seguida ajustamos uma regressão logística ao alvo binário «a primeira candidata acertou a língua». Suas seis entradas são a probabilidade da primeira candidata, a margem entre as duas maiores notas, o cosseno das definições da primeira colocada, esse cosseno padronizado entre as dez primeiras, $1-d_{\mathrm{art}}$ e o negativo da entropia normalizada das probabilidades das cinco primeiras. A entropia mede quanto da probabilidade está disperso pelas alternativas. Após padronizar essas seis medidas na validação, aplicamos a função logística para obter um valor entre zero e um. Os controles de línguas externas entram apenas na avaliação posterior.
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.49\textwidth]{data/final/ablation_comparacao.png}
-  \hfill
-  \includegraphics[width=0.49\textwidth]{data/final/matriz_confusao_linguas.png}
-  \caption{\textbf{Esquerda:} Evolu\c{c}\~ao comparativa de \emph{Lang Acc@1}, \emph{Etymon R@1} e \emph{Macro-F1} entre os 10 m\'etodos no teste. \textbf{Direita:} Matriz de confus\~ao normalizada por l\'ingua para o modelo selecionado (\texttt{Self-Attention + Fused}).}
-  \label{fig:ablation_conf}
+O limiar inferior é a mediana da confiança nos erros de língua da validação. O superior é o maior valor entre o percentil 35 nos acertos e o limiar inferior acrescido de 0,08. Isso produziu limites de 0,3324 e 0,4124. No teste, exigir a faixa alta conservaria 27 das 99 sugestões. Dessas, sete acertaram a língua (25,9\%) e cinco acertaram o étimo (18,5\%). Nas faixas média e baixa, a língua esteve correta em 5 de 24 e 11 de 48, respectivamente. Restringir a saída às sugestões de confiança alta reduziria bastante a cobertura e daria um ganho pequeno de precisão para a língua frente aos $23/99$ do teste inteiro.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.86\linewidth]{calibracao_confianca.png}
+\caption{Distribuição da confiança do modelo selecionado. Cada cor representa um grupo e as linhas verticais indicam as mudanças de faixa. Os controles negativos têm origem registrada fora das 11 línguas.}
+\label{fig:conf}
 \end{figure}
 
-\subsection{M\'etricas por L\'ingua, Din\^amica de Treinamento e An\'alise de Erros}
-A Tabela~\ref{tab:per_lang} detalha o desempenho por idioma no teste para o modelo vencedor em valida\c{c}\~ao (\texttt{Self-Attention + Fused}) ao lado da cobertura no pool (\emph{Oracle}).
+A Figura~\ref{fig:conf} mostra a dificuldade dessa estimativa. Nos 23 acertos de língua e nos 76 erros, a mediana arredondada foi a mesma, 0,339. Nos 60 controles externos, foi cerca de 0,33, com ampla sobreposição entre os três grupos. Uma sugestão podia, portanto, receber confiança alta mesmo quando a origem correta estava fora do inventário. Um exemplo no sentido inverso é \emph{betoneira}, um acerto exato com confiança de apenas 0,264. A faixa merece ser lida junto com as alternativas e com os sentidos dos verbetes.
 
-\begin{table}[H]
-  \centering
-  \caption{M\'etricas detalhadas por l\'ingua no \emph{Holdout Test} (\texttt{Self-Attention + Fused}, $n = 124$) e cobertura do pool candidato.}
-  \label{tab:per_lang}
-  \begin{tabular}{lcccccc}
-    \toprule
-    L\'ingua Real & Suporte & Oracle Pool & Precis\~ao & Recall (Acc@1) & F1 & Etymon R@1 \\
-    \midrule
-    \texttt{Arabic}   & 9  & 44,4\% (4/9)   & 16,67\% & 11,11\% & 0,1333 & 0,00\% \\
-    \texttt{Dutch}    & 1  & 0,0\% (0/1)    & 0,00\%  & 0,00\%  & 0,0000 & 0,00\% \\
-    \texttt{English}  & 18 & 72,2\% (13/18) & 35,29\% & 33,33\% & 0,3429 & 22,22\% \\
-    \texttt{French}   & 24 & 87,5\% (21/24) & 60,00\% & 37,50\% & 0,4615 & 33,33\% \\
-    \texttt{German}   & 3  & 66,7\% (2/3)   & 12,50\% & 33,33\% & 0,1818 & 33,33\% \\
-    \texttt{Italian}  & 13 & 100,0\% (13/13)& 18,75\% & 23,08\% & 0,2069 & 23,08\% \\
-    \texttt{Latin}    & 24 & 91,7\% (22/24) & 50,00\% & 8,33\%  & 0,1429 & 8,33\% \\
-    \texttt{Old Tupi} & 7  & 0,0\% (0/7)    & 100,00\%& 28,57\% & 0,4444 & 0,00\% \\
-    \texttt{Spanish}  & 24 & 100,0\% (24/24)& 41,30\% & 79,17\% & 0,5429 & 62,50\% \\
-    \texttt{Yoruba}   & 1  & 100,0\% (1/1)  & 0,00\%  & 0,00\%  & 0,0000 & 0,00\% \\
-    \bottomrule
-  \end{tabular}
-\end{table}
+\section{Aplicação a 596 palavras de origem incerta}
 
-A inspe\c{c}\~ao conjunta da matriz de confus\~ao (Figura~\ref{fig:ablation_conf}, direita) e das predi\c{c}\~oes individuais em \texttt{test\_predictions\_best.csv} evidencia tr\^es padr\~oes claros de erro:
-\begin{enumerate}
-  \item \textbf{Competitividade de cognatos rom\^anicos modernos:} Palavras de origem imediata no \texttt{Latin} (\emph{suspeitar} $\rightarrow$ italiano \emph{sospettare}; \emph{peregrinar} $\rightarrow$ espanhol \emph{peregrinar}; \emph{retardar} $\rightarrow$ franc\^es \emph{retarder}), no \texttt{Arabic} (\emph{dinar}, \emph{c\'afila}, \emph{alcaparra}, \emph{badana} capturadas pelo espanhol) ou no \texttt{French} (\emph{cineasta}, \emph{ogro}, \emph{her\'aldico}) possuem cognatos contempor\^aneos quase id\^enticos em espanhol/italiano cujo alinhamento gr\'afico superficial compete com o \'etimo hist\'orico mais distante. Isso explica o salto expressivo de $34{,}68\%$ em Acc@1 para $75{,}81\%$ em Acc@5 e $88{,}71\%$ em Acc@10.
-  \item \textbf{Empr\'estimos diretos no Wiktionary n\~ao capturados em \texttt{Old Tupi}:} No subconjunto de teste de \texttt{Old Tupi} ($n=7$), nenhum dos 7 \'etimos exatos possu\'ia glosa em \texttt{foreign\_words.csv} ($4$ ausentes do Kaikki Tupi Antigo e varia\c{c}\~oes de sufixo como \emph{apepokum\~a} vs.\ \emph{picum\~a}), ainda que o modelo tenha acertado a fam\'ilia com $100\%$ de precis\~ao quando previu Tupi Antigo (\texttt{F1=0,4444}). Em \texttt{Features-Only} (Tabela~\ref{tab:per_lang} via \texttt{per\_language\_metrics.csv}), \texttt{Latin} chegou a $83{,}33\%$ de precis\~ao ($20{,}83\%$ \texttt{Etymon R@1}, \texttt{F1=0,3333}) e \texttt{English} a $33{,}33\%$ \texttt{Etymon R@1} (\texttt{F1=0,3684}).
-  \item \textbf{Converg\^encia sem sobreajuste acentuado e calibra\c{c}\~ao:} Conforme a Figura~\ref{fig:train_cal}, a sele\c{c}\~ao composta em valida\c{c}\~ao interrompe a escolha de pesos antes de eventual degrada\c{c}\~ao, e o calibrador 6D produz mediana de confian\c{c}a de \textbf{0,398} nos acertos do teste contra \textbf{0,303} nos erros e \textbf{0,313} nos 60 controles negativos fora do invent\'ario ($61{,}7\%$ de todos os negativos permanecem abaixo do limiar \emph{Alta} $\tau_{\mathrm{high}} = 0{,}440$).
-\end{enumerate}
+O sistema conservou as dez primeiras candidatas de cada consulta e registrou a primeira em destaque, com língua, pronúncia, definição e confiança. Entre as 596 primeiras sugestões, 232 foram atribuídas ao espanhol e 152 ao árabe. Doze ficaram com o tupi antigo e oito com o iorubá. O ewe participou da busca e não ficou em primeiro em nenhuma consulta. Esses totais descrevem as escolhas do modelo para essa amostra. Como a origem está em aberto, as frequências reais de empréstimo continuam desconhecidas.
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.49\textwidth]{data/final/reranker_training_curve.png}
-  \hfill
-  \includegraphics[width=0.49\textwidth]{data/final/calibracao_confianca.png}
-  \caption{\textbf{Esquerda:} Curvas de perda e m\'etricas em valida\c{c}\~ao do modelo vencedor (\texttt{Self-Attention + Fused}). \textbf{Direita:} Histogramas de densidade da confian\c{c}a calibrada entre acertos, erros e controles negativos OOD.}
-  \label{fig:train_cal}
-\end{figure}
+A classificação resultou em 191 sugestões de confiança alta, 144 de confiança média e 261 de confiança baixa. Duas consultas da faixa alta mostram por que vale a pena abrir os verbetes.
 
-% ============================================================================
-\section{Descobertas nas Palavras de Origem Desconhecida do Portugu\^es}
-\label{sec:discoveries}
-% ============================================================================
+\paragraph{\emph{Lorpa} e o neerlandês \emph{lomp}.} O verbete português reúne os sentidos de pessoa estúpida, rude ou sem modos. O neerlandês inclui «grosseiro» e «mal-educado». A proximidade entre as formas e a coincidência de parte dos sentidos tornam o par uma hipótese que se pode investigar. Para sustentá-la, seria preciso encontrar registros datados e explicar como a forma e o uso teriam passado de uma língua à outra.
 
-Aplicando o \emph{pipeline} final calibrado \`as \textbf{592 palavras} de origem obscura em \texttt{pt\_unknown\_clean.csv}, todas as 11 l\'inguas ativas receberam atribui\c{c}\~oes: \texttt{Spanish} (228), \texttt{Arabic} (156), \texttt{Italian} (66), \texttt{French} (43), \texttt{English} (25), \texttt{Latin} (24), \texttt{Old Tupi} (16), \texttt{German} (13), \texttt{Dutch} (11), \texttt{Yoruba} (9) e \texttt{Ewe} (1). Quanto \`a confian\c{c}a calibrada, \textbf{262 palavras} ($44{,}3\%$) foram classificadas como \textbf{Alta}, \textbf{103} ($17{,}4\%$) como \textbf{M\'edia} e \textbf{227} ($38{,}3\%$) como \textbf{Baixa (Incerta)}, com m\'edia global $0{,}4124$ e mediana $0{,}3775$ (intervalo $0{,}0222$--$0{,}9522$).
+\paragraph{\emph{Tipoia} e o tupi antigo \emph{tipoîa}.} A escrita é muito próxima e o sistema atribuiu confiança de 0,724. No entanto, o verbete português usado nessa consulta descreve, em uso coloquial, uma mulher desprezível. O verbete tupi descreve, entre outros sentidos, uma faixa para carregar crianças. Seria preciso verificar se houve mudança de sentido ou se a comparação aproximou usos distintos sob grafias parecidas. A própria seleção de uma definição por lema influencia a interpretação.
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.52\textwidth]{data/final/distribuicao_linguas_bar.png}
-  \hfill
-  \includegraphics[width=0.46\textwidth]{data/final/distribuicao_linguas_pie.png}
-  \caption{Distribui\c{c}\~ao das 592 predi\c{c}\~oes etimol\'ogicas Top-1 por l\'ingua de origem.}
-  \label{fig:lang_dist}
-\end{figure}
+As saídas em CSV e Excel preservam as informações necessárias para examinar esses casos. O painel permite filtrar por língua e confiança, e o notebook permite explorar as dez sugestões de uma palavra. Para resumir o conjunto, o projeto também cruza a língua sugerida com campos semânticos, como fauna e flora ou culinária. Esses campos são atribuídos pela ocorrência de palavras-chave nas definições. Essa regra é simples de inspecionar, mas depende do vocabulário escolhido e pode deixar verbetes em «Outros». Testes automatizados cobrem desde a filtragem dos verbetes e a comparação fonética até a reordenação das listas e a calibração.
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.49\textwidth]{data/final/distribuicao_scores.png}
-  \hfill
-  \includegraphics[width=0.49\textwidth]{data/final/fonetica_vs_semantica.png}
-  \caption{\textbf{Esquerda:} Distribui\c{c}\~ao das dist\^ancias fon\'eticas ($\mu=0{,}172$, med.\ $0{,}183$) e similaridades E5 ($\mu=0{,}8302$, med.\ $0{,}8271$). \textbf{Direita:} Dispers\~ao bidimensional som $\times$ significado.}
-  \label{fig:scores_scatter}
-\end{figure}
+\section{Conclusão}
 
-\subsection{An\'alise por Campos Sem\^anticos}
-Ap\'os corrigir o classificador tem\'atico de \texttt{src/analysis.py} para operar sobre glosas bil\'ingues (ingl\^es + portugu\^es), as 592 palavras distribu\'iram-se por todas as 11 categorias sem\^anticas (Figura~\ref{fig:heatmap} e Tabela~\ref{tab:clusters}), revertendo o colapso anterior em que $92\%$ dos termos ca\'iam em \texttt{Outros}. Observam-se padr\~oes culturalmente coerentes: maior concentra\c{c}\~ao de hip\'oteses em \texttt{Fauna / Flora} para \texttt{Old Tupi} ($6/16 = 37{,}5\%$, como \emph{tubar\~ao}, \emph{caae\'e}, \emph{guaraxaim}), e concentra\c{c}\~ao de \texttt{Pessoas / Sociedade} e \texttt{Culin\'aria / Alimentos} entre voc\'abulos associados ao \'arabe e \`as l\'inguas rom\^anicas.
+O ganho mais claro do projeto ocorreu antes da decisão final. Buscar por língua e combinar pistas de som, grafia e definição manteve o étimo acessível em 85 das 99 consultas de teste. A rede selecionada reduziu essas listas a cinco sugestões preservando 67 respostas conhecidas. A dificuldade que permanece aparece em \emph{risoto}. Reconhecer uma palavra que circula em várias línguas exige menos informação que identificar o percurso pelo qual ela chegou ao português.
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.88\textwidth]{data/final/clusters_semanticos_heatmap.png}
-  \caption{Mapa de calor dos 11 campos sem\^anticos em fun\c{c}\~ao das 11 l\'inguas preditas (592 palavras).}
-  \label{fig:heatmap}
-\end{figure}
+Para investigar as 596 palavras de origem incerta, o resultado mais informativo é a lista acompanhada dos verbetes. Ela permite confrontar as pronúncias, verificar qual sentido motivou a aproximação e considerar línguas concorrentes. Datas de uso, formas históricas e registros de contato entre falantes poderiam ajudar a distinguir essas alternativas justamente nos casos em que o dicionário contemporâneo oferece a mesma grafia e o mesmo significado em mais de uma língua.
 
-\begin{table}[H]
-  \centering
-  \caption{Resumo quantitativo dos principais campos sem\^anticos (\texttt{clusters\_semanticos\_tabela.csv}).}
-  \label{tab:clusters}
-  \small
-  \begin{tabular}{lrrrrrr}
-    \toprule
-    Campo Sem\^antico & Total & Spanish & Arabic & Italian & French & Demais (6 l\'inguas) \\
-    \midrule
-    Pessoas / Sociedade & 141 & 38 & 33 & 17 & 16 & 37 \\
-    Fauna / Flora & 63 & 26 & 10 & 10 & 4 & 13 (incl.\ 6 Old Tupi) \\
-    Qualidades / Abstratos & 43 & 20 & 9 & 10 & 0 & 4 \\
-    Corpo / Sa\'ude & 36 & 17 & 11 & 0 & 1 & 7 \\
-    Culin\'aria / Alimentos & 35 & 12 & 12 & 2 & 0 & 9 (incl.\ 2 Old Tupi) \\
-    Casa / Objetos / Vestu\'ario & 28 & 15 & 6 & 3 & 0 & 4 \\
-    M\'usica / Dan\c{c}a / Arte & 24 & 10 & 6 & 3 & 2 & 3 \\
-    Natureza / Geografia & 21 & 10 & 6 & 1 & 3 & 1 \\
-    A\c{c}\~oes / Movimento & 19 & 9 & 5 & 2 & 1 & 2 \\
-    Religi\~ao / Cultura & 6 & 4 & 0 & 1 & 1 & 0 \\
-    Outros & 176 & 67 & 58 & 17 & 15 & 19 \\
-    \bottomrule
-  \end{tabular}
-\end{table}
-
-\subsection{Estudos de Caso e Absten\c{c}\~ao em Falsos Cognatos}
-A Tabela~\ref{tab:cases} apresenta exemplos representativos extra\'idos diretamente de \texttt{etymology\_final\_dataset.csv}, incluindo tanto hip\'oteses lexicograficamente consistentes entre m\'ultiplas fam\'ilias quanto casos ilustrativos de absten\c{c}\~ao ou ru\'ido remanescente.
-
-\begin{table}[H]
-  \centering
-  \caption{Estudos de caso selecionados na infer\^encia sobre as 592 palavras de origem obscura. Termos em escrita \'arabe s\~ao apresentados em translitera\c{c}\~ao para compatibilidade tipogr\'afica (o CSV preserva o alfabeto \'arabe original).}
-  \label{tab:cases}
-  \resizebox{\textwidth}{!}{%
-  \begin{tabular}{llllcccl}
-    \toprule
-    Palavra PT & Candidata Top-1 & L\'ingua & Glosa / Alinhamento & Dist.\ Fon. & Sim.\ E5 & Conf. & Status \\
-    \midrule
-    \emph{eiva} & \emph{'ayb} (escrita \'arabe) & Arabic & ``blemish, defect'' $\leftrightarrow$ ``fault, defect'' & 0,240 & 0,838 & 0,781 & Alta \\
-    \emph{fajuto} & \emph{fasid} (escrita \'arabe) & Arabic & ``worthless, shoddy'' $\leftrightarrow$ ``rotten, corrupt'' & 0,201 & 0,848 & 0,512 & Alta \\
-    \emph{guizo} & \emph{shakhshekha} (\'arabe) & Arabic & ``jingle bell; rattle'' $\leftrightarrow$ ``rattle'' & 0,473 & 0,876 & 0,934 & Alta \\
-    \emph{frincha} & \emph{farja} (escrita \'arabe) & Arabic & ``crack (narrow opening)'' $\leftrightarrow$ ``crack, fissure'' & 0,279 & 0,827 & 0,892 & Alta \\
-    \emph{tubar\~ao} & \emph{yperu} & Old Tupi & ``shark'' $\leftrightarrow$ ``shark'' & 0,319 & 0,922 & 0,849 & Alta \\
-    \emph{toca} & \emph{oka} & Old Tupi & ``den, burrow'' $\leftrightarrow$ ``house; den, burrow'' & 0,255 & 0,916 & 0,709 & Alta \\
-    \emph{tacape} & \emph{ita\^{\i}ngapema} & Old Tupi & ``warclub'' $\leftrightarrow$ ``warclub'' & 0,426 & 0,868 & 0,685 & Alta \\
-    \emph{tipoia} & \emph{tipo\^{\i}a} & Old Tupi & sling / carrying cloth & 0,170 & 0,775 & 0,418 & M\'edia \\
-    \emph{banzo} & \emph{ibanuj\d{e}} & Yoruba & ``deep depression'' $\leftrightarrow$ ``sadness, depression'' & 0,361 & 0,862 & 0,919 & Alta \\
-    \emph{pru} & \emph{fere} & Yoruba & ``nose flute'' $\leftrightarrow$ ``flute, whistle'' & 0,292 & 0,811 & 0,503 & Alta \\
-    \emph{lorpa} & \emph{lomp} & Dutch & ``stupid, rude'' $\leftrightarrow$ ``coarse, rude, boorish'' & 0,250 & 0,880 & 0,512 & Alta \\
-    \emph{engodo} & \emph{K\"oder} & German & ``bait'' $\leftrightarrow$ ``bait'' & 0,233 & 0,879 & 0,872 & Alta \\
-    \emph{espatifar} & \emph{exspatior} & Latin & ``to shatter'' $\leftrightarrow$ ``to go off course'' & 0,234 & 0,862 & 0,852 & Alta \\
-    \emph{patusco} & \emph{petulcus} & Latin & ``wanton, playful'' $\leftrightarrow$ ``wanton, frisky'' & 0,177 & 0,830 & 0,882 & Alta \\
-    \midrule
-    \emph{farofa} & \emph{aroma} & Dutch & redu\c{c}\~ao de ru\'ido ap\'os filtro causal & 0,208 & 0,834 & 0,155 & Baixa \\
-    \emph{carango} & \emph{carica} & Italian & ``ride / crab louse'' $\leftrightarrow$ ``load, charge'' & 0,049 & 0,818 & 0,041 & Baixa \\
-    \emph{zanaga} & \emph{sanah} (escrita \'arabe) & Arabic & ``cross-eyed'' $\leftrightarrow$ ``to be easy'' & 0,049 & 0,763 & 0,022 & Baixa \\
-    \bottomrule
-  \end{tabular}}
-\end{table}
-
-% ============================================================================
-\section{Infraestrutura, Testes, Limita\c{c}\~oes e Trabalhos Futuros}
-\label{sec:limitations}
-% ============================================================================
-
-\textbf{Reprodutibilidade e Valida\c{c}\~ao de Software.} Todo o c\'odigo conta com \texttt{pytest.ini} e \texttt{tests/conftest.py} garantindo carregamento seguro de \texttt{sentencepiece} no Windows antes de bibliotecas C/Pandas, al\'em de cache em disco via SHA-1 imune \`a insensibilidade de caixa do NTFS. A su\'ite de testes em \texttt{tests/test\_pipeline.py} foi expandida para \textbf{35 testes unit\'arios e de integra\c{c}\~ao} (todos aprovados em $32{,}18\,\mathrm{s}$), cobrindo normaliza\c{c}\~ao de africadas, filtro causal de reempr\'estimos do portugu\^es, redirecionamentos \texttt{alt\_of}, recupera\c{c}\~ao lexical por glosas, imputa\c{c}\~ao n\~ao latina, encaminhamento do \texttt{EtymologyRerankerNet} com \emph{Self-Attention} e calibrador 6D. As visualiza\c{c}\~oes interativas est\~ao dispon\'iveis em \texttt{data/final/dashboard.html} (com busca textual e seletores por idioma e n\'ivel de confian\c{c}a) e em \texttt{notebooks/visualizacao\_interativa.ipynb}.
-
-\textbf{Limita\c{c}\~oes Abertas e Trabalhos Futuros.}
-\begin{enumerate}
-  \item \textbf{Empr\'estimos indiretos e cronologia bidirecional:} Embora o filtro \texttt{\_is\_borrowed\_from\_portuguese} tenha removido $\sim 584$ reempr\'estimos diretos de \texttt{pt}, casos em que o Wiktionary registra cadeias multi-etapas em l\'inguas terceiras (como \emph{capoeira} ou \emph{abacaxi} no ingl\^es, ou \emph{cacha\c{c}a} no espanhol) ainda emergem como candidatos plaus\'iveis sincronicamente. A constru\c{c}\~ao de um grafo diacr\^onico multi-\emph{hop} mitigaria essa assimetria temporal.
-  \item \textbf{L\'inguas africanas ausentes no Kaikki.org:} A indisponibilidade por HTTP 404 de \emph{Kimbundu}, \emph{Umbundu}, \emph{Kikongo/Kongo}, \emph{Chokwe} e \emph{Fon} nos \emph{dumps} dedicados do Kaikki.org --- reflexo da baixa cobertura na Wiktionary em ingl\^es ($2$ p\'aginas em \emph{Chokwe}, $34$ em \emph{Fon}, $76$ em \emph{Umbundu}, $144$ em \emph{Kimbundu} e $357$ em \emph{Kongo}) e de registros escassos em \emph{PanLex} ($43$--$518$ linhas) --- restringe o componente afro-brasileiro do invent\'ario ao \emph{Yoruba} ($3.233$ lemas) e ao \emph{Ewe} ($418$ lemas). Embora l\'exicos bil\'ingues do \emph{GATITOS/SMOL} existam para \emph{Fon} e \emph{Kikongo} ($\sim 4\text{k}$ entradas), \emph{Kimbundu}, \emph{Umbundu} e \emph{Chokwe} ainda carecem de bases estruturadas abertas com glosas em ingl\^es; como a arquitetura opera de forma modular sobre IPA + glosa, a inclus\~ao futura dessas fontes ou de dicion\'arios hist\'oricos digitalizados demanda apenas a ingest\~ao de novo CSV em \texttt{TARGET\_LANGUAGES}.
-  \item \textbf{Trade-off entre \texttt{Features-Only} e \texttt{Self-Attention + Fused}:} Com 374 consultas de treino, a redu\c{c}\~ao de vari\^ancia do modelo puramente tabular (\texttt{Acc@1 = 38,71\%} no teste) sugere explorar adapta\c{c}\~ao com perda contrastiva diretamente nas 26 \emph{features} e \emph{self-attention} sobre as dimens\~oes escalares sem proje\c{c}\~ao sem\^antica densa de 1536 dimens\~oes.
-\end{enumerate}
-
-% ============================================================================
-\section{Conclus\~ao}
-\label{sec:conclusion}
-% ============================================================================
-
-Este trabalho demonstrou como o diagn\'ostico emp\'irico sistem\'atico transforma um \emph{pipeline} etimol\'ogico inicialmente fr\'agil em um sistema multimodal robusto, audit\'avel e reproduz\'ivel. Ao substituir a busca fon\'etica global e embeddings mascarados anisotr\'opicos por recupera\c{c}\~ao estratificada em quatro vis\~oes ($80{,}65\%$ de \emph{oracle recall}), representa\c{c}\~oes contrastivas E5 sobre glosas em ingl\^es e um reranker neural \emph{listwise} sem identificadores de idioma, obtivemos saltos de $3{,}9\times$ a $4{,}3\times$ no \emph{Mean Reciprocal Rank} ($0{,}1104 \rightarrow 0{,}4284 / 0{,}4791$) e $4{,}6\times$ em \emph{Etymon Recall@5} ($14{,}52\% \rightarrow 66{,}94\%$), mantendo calibra\c{c}\~ao consistente contra controles negativos e estendendo a an\'alise a l\'inguas ind\'igenas como o Tupi Antigo. Os 592 registros anotados com confian\c{c}a calibrada fornecem um ponto de partida quantitativo e transparente para futuras investiga\c{c}\~oes em lexicografia hist\'orica do portugu\^es.
-
+\small
 \bibliographystyle{plain}
 \bibliography{references}
-
 \end{document}
