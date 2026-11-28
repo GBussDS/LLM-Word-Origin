@@ -1,5 +1,6 @@
 # Dados e modelos (gerados/baixados pelo pipeline — ver README.md)
-data/
+data/processed/
+data/raw/
 models/
 
 # Python
