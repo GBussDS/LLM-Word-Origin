@@ -166,8 +166,3 @@ Principais saídas geradas em `data/final/`:
 - [`dashboard.html`](data/final/dashboard.html) (painel interativo com escape XSS, busca e filtros por língua/confiança)
 - `ablation_comparacao.png`, `matriz_confusao_linguas.png`, `reranker_training_curve.png`, `calibracao_confianca.png`, `fonetica_vs_semantica.png`, `clusters_semanticos_heatmap.png`
 
----
-
-## Hardware e Fallbacks
-- **Ambiente validado**: GPU NVIDIA GeForce GTX 1650 (4 GB VRAM, FP16 automático com `batch_size=64` e ordenação por comprimento de sequência em `src/semantic_comparison.py`).
-- **Fallback automático**: Sem CUDA disponível, o código chaveia automaticamente para `cpu` mantendo inferência e treinamento reprodutíveis.
