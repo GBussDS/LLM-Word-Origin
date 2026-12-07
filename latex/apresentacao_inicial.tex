@@ -1,0 +1,250 @@
+\documentclass[aspectratio=169]{beamer}
+
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{hyperref}
+
+% Cores customizadas
+\definecolor{fgvblue}{RGB}{0,90,156}
+\setbeamercolor{structure}{fg=fgvblue}
+\setbeamercolor{title}{fg=white,bg=fgvblue}
+\setbeamercolor{frametitle}{fg=white,bg=fgvblue}
+
+\title[Etimologia via Deep Learning]{Descoberta de Origens Etimol\'{o}gicas\\via Similaridade Fon\'{e}tica e Embeddings Multil\'{i}ngues}
+\subtitle{Proposta de Projeto --- Deep Learning}
+\author{Guilherme Buss \and Luís Felipe Marciano}
+\institute{FGV --- 8\textsuperscript{o} Per\'{i}odo}
+\date{2026}
+
+\begin{document}
+
+% =====================================================================
+% CAPA
+% =====================================================================
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% =====================================================================
+% ROTEIRO
+% =====================================================================
+\begin{frame}{Roteiro}
+  \tableofcontents
+\end{frame}
+
+% =====================================================================
+\section{Introdu\c{c}\~{a}o}
+% =====================================================================
+
+\begin{frame}{Motiva\c{c}\~{a}o}
+  \begin{itemize}
+    \item O portugu\^{e}s brasileiro incorporou vocabul\'{a}rio de dezenas de l\'{i}nguas ao longo de 5 s\'{e}culos
+    \item Centenas de palavras t\^{e}m origem classificada como \textbf{``desconhecida''} ou \textbf{``obscura''} nos dicion\'{a}rios
+    \item Identifica\c{c}\~{a}o manual \'{e} laboriosa: exige filologia comparada + m\'{u}ltiplas l\'{i}nguas
+  \end{itemize}
+
+  \vspace{0.5cm}
+  \textbf{Exemplos de origens conhecidas:}
+  \begin{itemize}
+    \item ``samba'' $\leftarrow$ Kimbundu \textit{semba}
+    \item ``acaraj\'{e}'' $\leftarrow$ Iorub\'{a} \textit{\`{a}k\`{a}r\`{a}}
+    \item ``moleque'' $\leftarrow$ Kimbundu \textit{mu'leke}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Pergunta de Pesquisa e Objetivos}
+  \begin{block}{Pergunta de Pesquisa}
+    \'{E} poss\'{i}vel identificar automaticamente a prov\'{a}vel l\'{i}ngua de origem de palavras portuguesas de etimologia desconhecida, combinando \textbf{similaridade fon\'{e}tica} com \textbf{similaridade sem\^{a}ntica} via embeddings multil\'{i}ngues?
+  \end{block}
+
+  \vspace{0.4cm}
+  \textbf{Objetivos:}
+  \begin{enumerate}
+    \item Construir um pipeline end-to-end (fon\'{e}tica + sem\^{a}ntica)
+    \item Avaliar método num subset de palavras com origem conhecida e computar métricas de avaliação
+    \item Gerar um dataset de hip\'{o}teses etimol\'{o}gicas
+  \end{enumerate}
+
+  \vspace{0.3cm}
+  \textbf{Tema da disciplina:} Self-Attention / LLMs --- embeddings de Transformers pr\'{e}-treinados
+\end{frame}
+
+% =====================================================================
+\section{Trabalhos Relacionados}
+% =====================================================================
+
+\begin{frame}{Trabalhos Relacionados}
+  \begin{itemize}
+    \item \textbf{List et al. (2017):} Compara\c{c}\~{a}o autom\'{a}tica de palavras para lingu\'{i}stica hist\'{o}rica
+    \item \textbf{Nath et al. (2022):} Detec\c{c}\~{a}o multilíngue de empr\'{e}stimos (edit distance + sem\^{a}ntica)
+    \item \textbf{Kanojia et al. (2020):} Cognatos via embeddings cross-linguais
+    \item \textbf{Mortensen et al. (2016):} PanPhon --- features articulat\'{o}rias para dist\^{a}ncia fon\'{e}tica
+  \end{itemize}
+
+  \vspace{0.4cm}
+  \textbf{Modelos que ser\~{a}o utilizados:}
+  \begin{itemize}
+    \item \textbf{Conneau et al. (2020):} XLM-RoBERTa --- 100 l\'{i}nguas (europeias + PT)
+    \item \textbf{Alabi et al. (2022):} AfroXLMR --- fine-tuning do XLM-R em 17 l\'{i}nguas africanas
+  \end{itemize}
+
+  \vspace{0.3cm}
+  \textbf{Lacuna:} Nenhum combina features fon\'{e}ticas + m\'{u}ltiplos encoders para \textit{descoberta} de origem.
+\end{frame}
+
+% =====================================================================
+\section{Dados}
+% =====================================================================
+
+\begin{frame}{Dados --- Kaikki.org / Wiktionary (Ylonen, 2022)}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Dataset 1: Palavras PT}
+      \begin{itemize}
+        \item Dump JSONL do Wiktionary PT
+        \item Filtro: etimologia ``desconhecida''/``obscura''
+        \item Colunas: palavra, IPA, defini\c{c}\~{a}o
+        \item Fallback IPA via Epitran
+      \end{itemize}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \textbf{Dataset 2: Palavras Estrangeiras}
+      \begin{itemize}
+        \item Dumps JSONL por l\'{i}ngua
+        \item \textbf{Europeias:} Latim, Espanhol, \'{A}rabe, Franc\^{e}s, Holand\^{e}s, Italiano, Alem\~{a}o, Ingl\^{e}s
+        \item \textbf{Africanas:} Iorub\'{a}, Kimbundu, Umbundu, Kikongo, Chokwe, Fon, Ewe
+      \end{itemize}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.5cm}
+  \textbf{Pr\'{e}-processamento:} Deduplica\c{c}\~{a}o $\bullet$ Normaliza\c{c}\~{a}o IPA $\bullet$ Filtragem de redirects $\bullet$ Licen\c{c}a CC BY-SA 3.0
+\end{frame}
+
+% =====================================================================
+\section{Metodologia}
+% =====================================================================
+
+\begin{frame}{Pipeline Proposto}
+  \centering
+  \fbox{\parbox{0.75\linewidth}{\centering
+    \textbf{Palavra PT (origem desconhecida)} \\[6pt]
+    $\Downarrow$ \\[4pt]
+    \textbf{Etapa 1: Compara\c{c}\~{a}o Fon\'{e}tica (PanPhon)} \\
+    Feature edit distance em 26 dimens\~{o}es articulat\'{o}rias \\
+    $\rightarrow$ Top-10 candidatas \\[6pt]
+    $\Downarrow$ \\[4pt]
+    \textbf{Etapa 2: Re-rankeamento Sem\^{a}ntico (Embeddings)} \\
+    Cosine similarity --- modelo por fam\'{i}lia lingu\'{i}stica \\
+    $\rightarrow$ Melhor candidata (Top-1) \\[6pt]
+    $\Downarrow$ \\[4pt]
+    \textbf{Dataset Final:} palavra PT + match estrangeiro + scores
+  }}
+\end{frame}
+
+\begin{frame}{Etapa 1: Compara\c{c}\~{a}o Fon\'{e}tica}
+  \begin{itemize}
+    \item Biblioteca \textbf{PanPhon} (Mortensen et al., 2016)
+    \item Cada fonema IPA $\rightarrow$ vetor de 26 features articulat\'{o}rias
+    \item \textbf{Feature edit distance:} fonemas similares (e.g., /p/ e /b/) recebem dist\^{a}ncia menor que fonemas distantes (e.g., /p/ e /s/)
+    \item Resultado: \textbf{Top-10} candidatas estrangeiras por palavra PT
+  \end{itemize}
+
+  \vspace{0.4cm}
+  \begin{block}{Vantagem sobre Levenshtein}
+    Levenshtein trata todos os fonemas como igualmente diferentes.\\
+    PanPhon captura a \textit{proximidade articulat\'{o}ria} real.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Etapa 2: Re-rankeamento Sem\^{a}ntico}
+  \begin{itemize}
+    \item Embeddings da \'{u}ltima camada hidden (m\'{e}dia dos sub-tokens)
+    \item Similaridade via \textbf{cosine similarity}
+    \item \textbf{Mesmo modelo} para ambos os lados (PT e estrangeiro)
+  \end{itemize}
+
+  \vspace{0.3cm}
+  \textbf{Estrat\'{e}gia multi-modelo:}
+
+  \vspace{0.2cm}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Fam\'{i}lia Lingu\'{i}stica} & \textbf{Modelo (ambos os lados)} \\
+    \midrule
+    Europeias (Latim, Espanhol, \'{A}rabe, \ldots) & XLM-RoBERTa base \\
+    Africanas (Iorub\'{a}, Kimbundu, \ldots) & AfroXLMR base \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{0.3cm}
+  \begin{block}{Por que o mesmo modelo?}
+    Cosine similarity s\'{o} faz sentido entre vetores do \textbf{mesmo espa\c{c}o}.\\AfroXLMR \'{e} fine-tuned do XLM-R, ent\~{a}o ainda entende Portugu\^{e}s.
+  \end{block}
+
+\end{frame}
+
+% =====================================================================
+\section{Experimentos Propostos}
+% =====================================================================
+
+\begin{frame}{Experimentos e M\'{e}tricas}
+  \textbf{Experimentos planejados:}
+  \begin{enumerate}
+    \item \textbf{Valida\c{c}\~{a}o:} $\sim$20 palavras com origem conhecida (e.g., samba, acaraj\'{e})
+    \item \textbf{Ablation:} fon\'{e}tica pura vs. sem\^{a}ntica pura vs. pipeline completo
+    \item \textbf{Infer\^{e}ncia:} execu\c{c}\~{a}o nas palavras de origem desconhecida $\rightarrow$ dataset de hip\'{o}teses
+  \end{enumerate}
+
+  \vspace{0.4cm}
+  \textbf{M\'{e}tricas:}
+  \begin{itemize}
+    \item \textbf{Accuracy@1:} Top-1 \'{e} a l\'{i}ngua correta
+    \item \textbf{Accuracy@5 / @10:} L\'{i}ngua correta no Top-5 / Top-10
+  \end{itemize}
+
+  \vspace{0.4cm}
+  \textbf{Baselines:}
+  \begin{itemize}
+    \item Random (1/15 l\'{i}nguas)
+    \item Fon\'{e}tica pura (Top-1 PanPhon)
+    \item Sem\^{a}ntica pura (sem filtro fon\'{e}tico)
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Pr\'{o}ximos Passos}
+% =====================================================================
+
+\begin{frame}{Pr\'{o}ximos Passos}
+  \begin{enumerate}
+    \item Coleta e prepara\c{c}\~{a}o dos datasets (PT + estrangeiro) via Kaikki.org
+    \item Compara\c{c}\~{a}o fon\'{e}tica via PanPhon $\rightarrow$ Top-10 candidatas
+    \item Compara\c{c}\~{a}o sem\^{a}ntica via embeddings multil\'{i}ngues $\rightarrow$ re-rankeamento
+    \item Integra\c{c}\~{a}o do pipeline e valida\c{c}\~{a}o
+    \item An\'{a}lise dos resultados e relat\'{o}rio final
+  \end{enumerate}
+\end{frame}
+
+% =====================================================================
+% FIM
+% =====================================================================
+
+\begin{frame}{}
+  \centering
+  \vspace{1cm}
+  {\Huge\textbf{Obrigado!}}
+
+  \vspace{1cm}
+  {\large Perguntas?}
+\end{frame}
+
+\end{document}
