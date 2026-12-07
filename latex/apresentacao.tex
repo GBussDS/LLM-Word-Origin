@@ -124,21 +124,35 @@ Carregamos os pesos prontos do E5 e os mantemos fixos. Treinamos a rede que comb
 \begin{enumerate}
   \item \textbf{Entrada.} Enviamos ao E5 a glosa em inglês da palavra portuguesa com o prefixo \texttt{query:} e a glosa em inglês da candidata com \texttt{passage:}.
   \item \textbf{Vetor.} O encoder gera uma representação por token. Tiramos a média dos tokens válidos e normalizamos o vetor final.
-  \item \textbf{Semelhança.} Calculamos o cosseno entre os vetores. Repetimos o cálculo com a palavra escrita junto da glosa e passamos as duas medidas à rede que ordena as candidatas.
+  \item \textbf{Semelhança.} Calculamos o cosseno entre os vetores e repetimos o cálculo com a palavra junto da glosa. Ao fim desta etapa, cada candidata reúne sinais de som, grafia e sentido — além dos próprios vetores do E5.
 \end{enumerate}
 
 \begin{block}{Voltando ao exemplo}
-As glosas de \emph{betoneira} e \emph{bétonnière} tiveram cosseno de 0,8992. A rede combinou essa medida com som e grafia e colocou a candidata francesa em primeiro no teste.
+As glosas de \emph{betoneira} e \emph{bétonnière} tiveram cosseno de 0,8992. Combinando essa semelhança com som e grafia, a etapa seguinte colocou a candidata francesa em primeiro no teste.
 \end{block}
 \end{frame}
 
-\begin{frame}{Etapa 3. Modelos de ordenação}
-As três redes recebem a mesma lista. Cada uma calcula uma nota por candidata.
+\begin{frame}{Etapa 3. Por que treinar uma rede de ordenação?}
+\small
+\begin{itemize}
+  \item \textbf{Na proposta inicial,} após o filtro fonético escolhíamos direto pela maior similaridade semântica, sem treinar nenhum modelo.
+  \item \textbf{O problema na prática:} entre até 330 candidatas de 11 línguas, só o cosseno do E5 não basta — sinônimos sem relação sonora recebem notas altas, e línguas distintas descrevem o mesmo objeto (como \emph{risoto}). Somar som, grafia e sentido com pesos fixos também não captura interações nem a disputa na lista.
+  \item \textbf{Na implementação,} formulamos a ordenação como aprendizado supervisionado sobre origens conhecidas, com \textbf{26 medidas} por candidata (som, grafia, cossenos do E5 e posição relativa na lista) e sem o nome da língua.
+\end{itemize}
+
+\begin{block}{Como investigamos a modelagem}
+Para medir quanta informação realmente ajuda a ordenar, testamos três arquiteturas progressivas — de uma rede tabular simples até os vetores do E5 e atenção entre candidatas.
+\end{block}
+\end{frame}
+
+\begin{frame}{Etapa 3. As três arquiteturas comparadas}
+\small
+As três redes recebem a mesma lista de candidatas e atribuem uma nota por item, acrescentando um componente por vez:
 
 \begin{enumerate}
-  \item \textbf{Medidas linguísticas.} Uma rede densa ($26\to64\to32\to1$) combina 26 medidas. Incluem distâncias de som e grafia, similaridade das definições e diferenças em relação às melhores candidatas da lista.
-  \item \textbf{Fusão.} Além das medidas, a rede recebe a diferença absoluta e o produto dos vetores do E5, componente a componente. Reduz esses 1.536 valores a 16 e aprende quanto essa informação deve pesar na nota.
-  \item \textbf{Fusão com autoatenção.} Uma camada Transformer com quatro cabeças acrescenta uma comparação aprendida entre as candidatas da mesma consulta. Assim, o modelo pode atualizar a representação de cada uma a partir das concorrentes.
+  \item \textbf{Medidas linguísticas (MLP base).} Uma rede densa ($26\to64\to32\to1$) avalia cada candidata de forma independente a partir das 26 medidas resumidas (que já incluem os cossenos do E5). \emph{Testa se os sinais sintetizados bastam para ordenar.}
+  \item \textbf{Fusão (base + vetores do E5).} Mantém a mesma MLP e soma um segundo ramo com a diferença ($|e_q-e_i|$) e o produto ($e_q\odot e_i$) dos vetores do E5, comprimindo 1.536 valores em 16 com peso aprendível $\alpha$. \emph{Testa se os vetores completos trazem nuances perdidas pelo cosseno.}
+  \item \textbf{Fusão com autoatenção (base + vetores + Transformer).} Insere uma camada Transformer com quatro cabeças sobre as candidatas da mesma consulta antes da nota final. \emph{Testa se comparar candidatas entre si ajuda a desempatar concorrentes próximas.}
 \end{enumerate}
 \end{frame}
 
