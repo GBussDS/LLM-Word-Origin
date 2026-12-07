@@ -84,16 +84,23 @@ Guardamos as dez primeiras sugestões por palavra. A lista só pode conter forma
 \end{frame}
 
 \begin{frame}{Etapa 1. Comparação fonética com PanPhon}
-\begin{itemize}
-  \item O \textbf{PanPhon} \cite{panphon} representa cada segmento do Alfabeto Fonético Internacional (IPA) por um vetor de \textbf{26 traços articulatórios}, como sonoridade, lugar e modo de articulação.
-  \item A \textbf{distância de edição por traços} alinha duas pronúncias e cobra menos pelas trocas entre sons parecidos.
-\end{itemize}
+\small
+O \textbf{PanPhon} \cite{panphon} consulta uma tabela que associa cada segmento do IPA a uma lista de \textbf{24 traços} na versão 0.22.2. Cada posição descreve uma propriedade do som. O valor $+1$ indica presença, $-1$ indica ausência e $0$ indica que o traço ficou sem especificação.
 
-\begin{block}{Exemplo de custo de substituição}
-Em Levenshtein, trocar /p/ por /b/ ou por /s/ custa uma substituição nos dois casos. No PanPhon, /p/ e /b/ ficam mais próximos porque compartilham o lugar e o modo de articulação e diferem na sonoridade.
+\medskip
+{\centering
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Som & Sonoro & Labial & Coronal & Contínuo\\\midrule
+/p/ & $-1$ & $+1$ & $-1$ & $-1$\\
+/b/ & $+1$ & $+1$ & $-1$ & $-1$\\
+/s/ & $-1$ & $-1$ & $+1$ & $+1$\\\bottomrule
+\end{tabular}\par}
+
+\begin{block}{Da pronúncia à distância}
+Para comparar /pata/ com /bata/, o PanPhon alinha os segmentos e compara seus traços. Como /ata/ coincide, só a troca inicial tem custo. Trocar /p/ por /b/ custa 0,042 e trocar por /s/ custa 0,188, antes de dividir pelo comprimento. Em Levenshtein, ambas as trocas custam 1.
 \end{block}
 
-Aplicamos essa comparação à lista da triagem. Selecionamos até \textbf{30 candidatas por língua}, usando som, grafia e definição. São até 330 por consulta.
+Aplicamos o PanPhon após a triagem. Som, grafia e definição ajudam a selecionar até \textbf{30 candidatas por língua}.
 \end{frame}
 
 \begin{frame}{Etapa 2. Por que comparar definições?}
@@ -107,7 +114,7 @@ A glosa da palavra portuguesa usa \emph{cement mixer}. A da candidata francesa u
 \end{itemize}
 \end{frame}
 
-\begin{frame}{O que é o E5 e como ele foi treinado?}
+\begin{frame}{O que é o E5?}
 O \textbf{Multilingual E5} é um modelo Transformer que transforma cada texto em um vetor para \textbf{buscar textos relevantes}. A versão \emph{base} parte do XLM-RoBERTa e produz vetores de 768 valores \cite{e5}.
 
 \begin{enumerate}
